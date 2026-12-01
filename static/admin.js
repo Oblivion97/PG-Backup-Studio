@@ -7,12 +7,96 @@
  */
 'use strict';
 
-const ADM = { sub: 'users', filter: '', stateFilter: 'all', workers: false, staleOnly: false, auto: 0, picked: new Set(),
+/* The Admin tab's own styles (decisions 015, 016): kept here so the main page stays within its size budget. */
+(function admStyles() {
+  const st = document.createElement('style');
+  st.id = 'admin-styles';
+  st.textContent = `
+/* ---------- admin: users, groups, access (decision 015) */
+.adm-subs { display: flex; gap: 4px; padding: 4px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; }
+.adm-subs button { border: 0; background: none; height: 32px; padding: 0 14px; border-radius: 7px; cursor: pointer; color: var(--fg-2);
+  font: inherit; font-weight: 550; display: inline-flex; align-items: center; gap: 7px; }
+.adm-subs button:hover { color: var(--fg); }
+.adm-subs button.on { background: var(--surface); color: var(--accent); box-shadow: var(--shadow, 0 1px 2px rgba(0,0,0,.08)); }
+.adm-subs .n { font-size: 11px; background: var(--surface-3); color: var(--fg-2); border-radius: 999px; padding: 0 7px; font-weight: 600; }
+.avatar { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; flex: none; font-weight: 650;
+  font-size: 12.5px; background: var(--accent-soft); color: var(--accent); text-transform: uppercase; }
+.avatar.group { background: var(--ok-soft); color: var(--ok); border-radius: 9px; }
+.avatar.sm { width: 26px; height: 26px; font-size: 11px; }
+.avatar.lg { width: 44px; height: 44px; font-size: 16px; }
+.avatar svg.icon { width: 16px; height: 16px; }
+.person { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.person .nm { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.person .sub { font-size: 12px; color: var(--fg-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.adm-split { display: grid; grid-template-columns: 270px minmax(0, 1fr); gap: 16px; align-items: start; }
+.who-list { display: flex; flex-direction: column; gap: 2px; padding: 8px; max-height: calc(100vh - 290px); overflow: auto; }
+.who-list .grp { font-size: 11px; text-transform: uppercase; letter-spacing: .5px; color: var(--fg-3); font-weight: 650; padding: 10px 8px 4px; }
+.who-list button { all: unset; box-sizing: border-box; cursor: pointer; padding: 7px 8px; border-radius: 8px; display: block; }
+.who-list button:hover { background: var(--surface-2); }
+.who-list button.on { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
+.who-list button:focus-visible { outline: 2px solid var(--accent); }
+.acc-card { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); margin-bottom: 12px; }
+.acc-head { display: flex; align-items: center; gap: 12px; padding: 14px 16px; flex-wrap: wrap; }
+.acc-head h4 { margin: 0; font-size: 15px; display: flex; align-items: center; gap: 8px; }
+.acc-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 16px; padding: 0 16px 14px; }
+.acc-grid .field > label { display: flex; align-items: center; gap: 6px; }
+.acc-tables { border-top: 1px solid var(--border); }
+.acc-tables table.t td { padding: 7px 14px; }
+.acc-more { all: unset; cursor: pointer; display: flex; align-items: center; gap: 6px; padding: 10px 16px; color: var(--fg-2);
+  font-weight: 550; font-size: 13px; border-top: 1px solid var(--border); width: 100%; box-sizing: border-box; }
+.acc-more:hover { color: var(--accent); background: var(--surface-2); }
+.acc-more svg.icon { transition: transform .15s; width: 15px; height: 15px; }
+.acc-more.open svg.icon { transform: rotate(90deg); }
+select.level { border-left-width: 4px; font-weight: 550; }
+select.level[data-level="none"] { border-left-color: var(--border-strong); }
+select.level[data-level="read"] { border-left-color: var(--info); }
+select.level[data-level="write"] { border-left-color: var(--ok); }
+select.level[data-level="modify"] { border-left-color: var(--warn); }
+select.level[data-level="all"] { border-left-color: var(--danger); }
+select.level[data-level="custom"], select.level[data-level="mixed"] { border-left-color: var(--accent); }
+select.level.changed, select.input.changed { background: var(--accent-soft); }
+.priv-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
+.priv-chips .chip { padding: 2px 9px; font-size: 12px; }
+.eff { font-size: 11.5px; color: var(--fg-3); margin-top: 3px; }
+.legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--fg-2); }
+.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
+.changes-bar { position: sticky; bottom: 12px; z-index: 5; display: flex; align-items: center; gap: 12px; padding: 12px 16px;
+  margin-top: 14px; background: var(--surface); border: 1px solid var(--accent); border-radius: var(--radius);
+  box-shadow: var(--shadow-lg); flex-wrap: wrap; }
+.changes-bar .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--accent); flex: none; }
+.plain-list { margin: 10px 0 0; padding-left: 18px; display: grid; gap: 4px; max-height: 240px; overflow: auto; }
+.toggle-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--border); }
+.toggle-row:last-child { border-bottom: 0; }
+.ms { border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface); }
+.ms-field { display: flex; flex-wrap: wrap; gap: 5px; padding: 7px 9px; min-height: 38px; align-items: center; }
+.ms-field:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.ms-field .chip { padding: 2px 9px; font-size: 12px; cursor: default; }
+.ms-field + div:not(:empty) { border-top: 1px solid var(--border); }
+.ms-list { padding: 6px; display: grid; grid-template-columns: 1fr 1fr; gap: 0 16px; }
+.ms-col { display: grid; align-content: start; }
+.ms-grp { font-size: 11px; text-transform: uppercase; letter-spacing: .5px; color: var(--fg-3); font-weight: 650; padding: 10px 6px 3px; }
+.ms-opt { display: flex; gap: 9px; align-items: flex-start; padding: 6px; border-radius: 6px; font-size: 13px; }
+.ms-opt:hover { background: var(--surface-2); }
+.ms-opt input { margin-top: 3px; accent-color: var(--accent); width: 15px; height: 15px; flex: none; }
+.ms-opt .d { display: block; font-size: 11px; color: var(--fg-3); }
+.presets { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; padding: 9px; border-top: 1px solid var(--border); font-size: 12.5px; color: var(--fg-3); }
+.presets .chip { padding: 3px 10px; }
+table.mx tr.dirty td { background: var(--accent-soft); }
+table.mx input[type=checkbox] { width: 16px; height: 16px; accent-color: var(--accent); cursor: pointer; }
+@media (max-width: 1000px) { .ms-list { grid-template-columns: 1fr; } .adm-split { grid-template-columns: 1fr; } .who-list { max-height: 260px; } .acc-grid { grid-template-columns: 1fr; } }
+`;
+  document.head.appendChild(st);
+})();
+
+const ADM = { sub: 'groups', filter: '', stateFilter: 'all', workers: false, staleOnly: false, auto: 0, picked: new Set(),
   roleFilter: '', builtin: false, timer: null, data: null, roles: null,
-  accRole: null, accDb: null, accFilter: '', acc: null, accCur: null, accOpen: new Set(), accCustom: new Set(), dbs: null };
+  accRole: null, accDb: null, accFilter: '', acc: null, accCur: null, accOpen: new Set(), accCustom: new Set(), dbs: null,
+  grpSel: null, grp: null, grpOn: new Set(), grpOff: new Set(), grpFuture: false, grpOpen: false, grpSchema: null, grpSchemas: null,
+  memPending: new Map(), memFilter: '', memGroups: false, ov: null, ovGroups: false, ovFilter: '' };
 const ADM_STATES = [['all', 'All states'], ['active', 'Active'], ['idle', 'Idle'], ['idle in transaction', 'Idle in transaction'],
   ['idle in transaction (aborted)', 'Idle in transaction (aborted)'], ['fastpath function call', 'Fastpath'], ['disabled', 'Disabled']];
-const ADM_SUBS = [['users', 'Users', 'user'], ['groups', 'Groups', 'users'], ['access', 'Access', 'lock'], ['sessions', 'Sessions', 'activity']];
+const ADM_SUBS = [['groups', 'Groups & access', 'users'], ['users', 'Users', 'user'], ['membership', 'Membership', 'link'],
+  ['overview', 'Overview', 'search'], ['sessions', 'Sessions', 'activity']];
 
 function admNum(key, dflt) { const v = Number(store('admin.' + key)); return v > 0 ? v : dflt; }
 function admStaleTx() { return admNum('staleTx', 5); }       // minutes "idle in transaction" before a session counts as stale
@@ -39,7 +123,8 @@ async function viewAdmin(view, token) {
   admStopTimer();
   ADM.picked.clear();
   const sid = state.route.sid;
-  if (ADM.sid !== sid) { Object.assign(ADM, { sid, roles: null, data: null, acc: null, accCur: null, accRole: null, accDb: null, dbs: null }); }
+  if (ADM.sid !== sid) { Object.assign(ADM, { sid, roles: null, data: null, acc: null, accCur: null, accRole: null, accDb: null, dbs: null, grpSel: null, grp: null,
+    grpSchema: null, grpSchemas: null, ov: null }); }
   loadingView(view, 'Checking what this login may do…');
   let caps;
   try { caps = await api('GET', `/api/servers/${enc(sid)}/admin/capabilities`); } catch (e) {
@@ -53,8 +138,14 @@ async function viewAdmin(view, token) {
   const seg = el('div', { class: 'adm-subs', role: 'tablist' });
   const drawSeg = () => clear(seg, ADM_SUBS.map(([k, label, ic]) => {
     const n = ADM.roles && ADM.roles.sid === sid ? (k === 'users' ? admUsersOf().length : k === 'groups' ? admGroupsOf().length : null) : null;
-    return el('button', { type: 'button', role: 'tab', 'aria-selected': ADM.sub === k ? 'true' : 'false', class: ADM.sub === k ? 'on' : '',
-      onclick: async () => { if (ADM.sub === k) return; if (ADM.sub === 'access' && !(await admLeaveAccess())) return; ADM.sub = k; drawSeg(); show(); } },
+    const on = ADM.sub === k || (k === 'groups' && ADM.sub === 'advanced');
+    return el('button', { type: 'button', role: 'tab', 'aria-selected': on ? 'true' : 'false', class: on ? 'on' : '',
+      onclick: async () => {
+        if (ADM.sub === k) return;
+        if (ADM.sub === 'advanced' && !(await admLeaveAccess())) return;
+        if (ADM.sub === 'groups' && !(await admLeaveGroup())) return;
+        ADM.sub = k; drawSeg(); show();
+      } },
     icon(ic), label, n !== null ? el('span', { class: 'n', text: String(n) }) : null);
   }));
   ADM.drawSeg = drawSeg;
@@ -69,7 +160,8 @@ async function viewAdmin(view, token) {
   note, body);
   const show = () => {
     admStopTimer();
-    ({ users: admUsers, groups: admGroups, access: admAccess, sessions: admSessions })[ADM.sub](body, token);
+    ({ groups: admGroupsTab, users: admUsersTab, membership: admMembershipTab, overview: admOverviewTab, sessions: admSessions,
+      advanced: admAdvanced })[ADM.sub](body, token);
   };
   drawSeg();
   show();
@@ -257,87 +349,10 @@ async function admLoadRoles(box, token, sub) {
   }
 }
 
-async function admUsers(box, token) { if (await admLoadRoles(box, token, 'users')) admDrawPeople(box, token, 'users'); }
-async function admGroups(box, token) { if (await admLoadRoles(box, token, 'groups')) admDrawPeople(box, token, 'groups'); }
-
-function admOpenAccess(name) {
-  ADM.accRole = name;
-  ADM.acc = null; ADM.accCur = null;
-  ADM.go('access');
-}
-
-function admDrawPeople(box, token, kind) {
-  const users = kind === 'users';
-  const caps = ADM.roles.capabilities;
-  const reload = () => (users ? admUsers : admGroups)(box, token);
-  const all = users ? admUsersOf() : admGroupsOf();
-  const q = ADM.roleFilter.toLowerCase();
-  const rows = all.filter((r) => !q || r.name.toLowerCase().includes(q) || (r.comment || '').toLowerCase().includes(q)
-    || r.member_of.some((m) => m.name.toLowerCase().includes(q)) || r.members.some((m) => m.toLowerCase().includes(q)));
-  const canCreate = caps.can_manage_roles;
-  const why = canCreate ? null : 'This login needs CREATEROLE or superuser';
-  const expired = (r) => r.valid_until && new Date(r.valid_until) < new Date();
-
-  const search = el('input', { class: 'input', placeholder: users ? 'Search users or groups they are in' : 'Search groups or members', value: ADM.roleFilter, 'aria-label': 'Search' });
-  search.oninput = () => { ADM.roleFilter = search.value; admDrawPeople(box, token, kind); const f = box.querySelector('[aria-label="Search"]'); f.focus(); f.setSelectionRange(f.value.length, f.value.length); };
-  const addBtn = el('button', { class: 'btn primary', type: 'button', disabled: !canCreate, title: why,
-    onclick: () => (users ? admUserModal : admGroupModal)(null, reload) }, icon('plus'), users ? 'New user' : 'New group');
-
-  const chips = (names, max, cls) => {
-    if (!names.length) return el('span', { class: 'subtle', text: '—' });
-    return el('div', { class: 'row', style: 'gap: 4px; flex-wrap: wrap' }, names.slice(0, max).map((n) => el('span', { class: 'badge ' + (cls || ''), text: n })),
-      names.length > max ? el('span', { class: 'badge', title: names.slice(max).join(', '), text: `+${names.length - max}` }) : null);
-  };
-  const actions = (r) => el('div', { class: 'actions' },
-    el('button', { class: 'btn sm', type: 'button', title: `What ${r.name} may read, change or run`, onclick: () => admOpenAccess(r.name) }, icon('lock'), 'Access'),
-    el('button', { class: 'btn sm', type: 'button', disabled: !r.can_manage, title: r.can_manage ? null : 'This login may not change it',
-      onclick: () => (r.login ? admUserModal : admGroupModal)(r, reload) }, icon('edit'), 'Edit'),
-    el('button', { class: 'btn sm ghost icon-only', type: 'button', 'aria-label': 'More', onclick: (e) => menu(e.currentTarget, [
-      { icon: 'trash', label: users ? 'Delete user' : 'Delete group', danger: true, disabled: !r.can_manage || r.is_me,
-        title: r.is_me ? 'The login the app uses cannot delete itself' : null, action: () => admDropRole(r, reload) }]) }, icon('more')));
-  const status = (r) => r.superuser ? el('span', { class: 'badge accent' }, icon('shield'), 'Superuser')
-    : expired(r) ? el('span', { class: 'badge danger', text: 'Password expired' })
-      : el('span', { class: 'badge ok', text: 'Active' });
-
-  let table;
-  if (users) {
-    table = el('table', { class: 't' },
-      el('thead', null, el('tr', null, ['User', 'Groups', 'Status', 'Password expires', 'Sessions', ''].map((h) => el('th', { text: h })))),
-      el('tbody', null, rows.map((r) => el('tr', null,
-        el('td', null, el('div', { class: 'person' }, admAvatar(r),
-          el('div', { style: 'min-width: 0' }, el('div', { class: 'nm' }, r.name, r.is_me ? el('span', { class: 'badge info', style: 'margin-left: 6px', text: 'you' }) : null),
-            r.comment ? el('div', { class: 'sub', text: r.comment }) : null))),
-        el('td', null, chips(r.member_of.map((m) => m.name), 4, 'ok')),
-        el('td', null, status(r)),
-        el('td', { class: r.valid_until ? null : 'subtle', text: r.valid_until ? new Date(r.valid_until).toLocaleDateString() : 'Never' }),
-        el('td', { class: 'subtle', text: r.sessions ? String(r.sessions) : '—' }),
-        el('td', null, actions(r))))));
-  } else {
-    table = el('table', { class: 't' },
-      el('thead', null, el('tr', null, ['Group', 'Members', 'Inside groups', ''].map((h) => el('th', { text: h })))),
-      el('tbody', null, rows.map((r) => el('tr', null,
-        el('td', null, el('div', { class: 'person' }, admAvatar(r),
-          el('div', { style: 'min-width: 0' }, el('div', { class: 'nm', text: r.name }),
-            el('div', { class: 'sub', text: r.comment || fmt.plural(r.members.length, 'member') })))),
-        el('td', null, chips(r.members, 6)),
-        el('td', null, chips(r.member_of.map((m) => m.name), 3, 'ok')),
-        el('td', null, actions(r))))));
-  }
-  const empty = el('div', { class: 'empty' }, el('div', { class: 'ic' }, icon(users ? 'user' : 'users')),
-    el('h3', { text: q ? 'Nothing matches' : users ? 'No users yet' : 'No groups yet' }),
-    el('p', { text: q ? 'Try another search.' : users ? 'A user is someone (or an application) that logs in to this server.'
-      : 'A group bundles access: give the group read or write access once, then add users to it.' }),
-    q ? null : el('button', { class: 'btn primary', type: 'button', disabled: !canCreate, title: why, onclick: () => (users ? admUserModal : admGroupModal)(null, reload) },
-      icon('plus'), users ? 'Create the first user' : 'Create the first group'));
-
-  clear(box,
-    users || all.length ? null : el('div', { class: 'alert info', style: 'margin-bottom: 14px' }, icon('info'), el('div', { class: 'body' },
-      el('b', { text: 'Tip: give access to groups, not to each user' }),
-      'For example make a group "readers" with read access to the database, then add users to it. When someone leaves, remove them from the group.')),
-    el('div', { class: 'card' },
-      el('div', { class: 'toolbar' }, el('div', { class: 'search' }, icon('search'), search), el('div', { class: 'grow' }),
-        el('span', { class: 'subtle', text: fmt.plural(all.length, users ? 'user' : 'group') }), addBtn),
-      rows.length ? el('div', { class: 'table-wrap' }, table) : empty));
+/** Open the access of a role: a group in Groups & access, a user in the table-by-table editor. */
+function admOpenAccess(name, kind) {
+  if (kind === 'group' || (admRole(name) && !admRole(name).login)) { ADM.grpSel = name; ADM.grp = null; ADM.go('groups'); return; }
+  ADM.accRole = name; ADM.acc = null; ADM.go('advanced');
 }
 
 function admGenPassword() {
@@ -592,7 +607,7 @@ async function admSaveRole({ m, btn, s, r, reload, kind }) {
     const go = await confirmBox({ title: `Give ${s.name} access now?`, confirmLabel: 'Choose access',
       message: kind === 'group' ? 'Pick which databases and tables the group may read, change or delete. Its members get the same.'
         : 'It is not in any group, so it cannot read any table yet. Pick what it may read, change or delete, or add it to a group later.' });
-    if (go) { ADM.roles = null; admOpenAccess(s.name); return; }
+    if (go) { ADM.roles = null; admOpenAccess(s.name, kind); return; }
   }
   reload();
 }
@@ -702,11 +717,11 @@ function admPrivChips(privs, onChange) {
 
 async function admAccess(box, token) {
   const sid = state.route.sid;
-  if (!(await admLoadRoles(box, token, 'access'))) return;
+  if (!(await admLoadRoles(box, token, 'advanced'))) return;
   if (!ADM.dbs || ADM.dbs.sid !== sid) {
     try {
       const rows = await api('GET', `/api/servers/${enc(sid)}/databases`);
-      if (stale(token) || ADM.sub !== 'access') return;
+      if (stale(token) || ADM.sub !== 'advanced') return;
       ADM.dbs = Object.assign(rows.filter((r) => r.allow_connections !== false), { sid });
     } catch (e) { if (!stale(token)) errorCard(box, e, () => admAccess(box, token)); return; }
   }
@@ -759,7 +774,7 @@ async function admLoadAccess(right, token) {
     loadingView(right, `Reading what ${ADM.accRole} may do in ${ADM.accDb}…`);
     try {
       const d = await api('GET', `/api/servers/${enc(sid)}/admin/access?db=${enc(ADM.accDb)}&role=${enc(ADM.accRole)}`);
-      if (stale(token) || ADM.sub !== 'access' || d.role.name !== ADM.accRole) return;
+      if (stale(token) || ADM.sub !== 'advanced' || d.role.name !== ADM.accRole) return;
       ADM.acc = d; ADM.accCur = admAccInit(d); ADM.accOpen.clear(); ADM.accCustom.clear();
     } catch (e) { if (!stale(token)) errorCard(right, e, () => { ADM.acc = null; admLoadAccess(right, token); }); return; }
   }
@@ -989,4 +1004,609 @@ async function admApplyAccess(btn, right, token) {
     ADM.acc = null;
     if (!stale(token)) admLoadAccess(right, token);
   } catch (e) { busy(btn, false); toastError(e, 'Not changed'); }
+}
+
+/* ================================================================ four simple tabs (decision 016) */
+
+const ADM_KINDS = [
+  ['Database', [['db_connect', 'Connect', 'CONNECT'], ['db_temp', 'Temporary tables', 'TEMPORARY'], ['db_create', 'Create schemas', 'CREATE ON DATABASE']]],
+  ['Tables & views', [['t_select', 'Read rows', 'SELECT'], ['t_insert', 'Add rows', 'INSERT'], ['t_update', 'Edit rows', 'UPDATE'],
+    ['t_delete', 'Delete rows', 'DELETE'], ['t_truncate', 'Empty tables', 'TRUNCATE'], ['t_refs', 'Foreign keys & triggers', 'REFERENCES, TRIGGER']]],
+  ['Sequences & functions', [['seq_use', 'Use sequences', 'USAGE, SELECT, UPDATE'], ['fn_exec', 'Run functions', 'EXECUTE']]],
+  ['Structure', [['schema_create', 'Create tables & functions', 'CREATE ON SCHEMA'], ['own_all', 'Own everything (alter, drop, replace)', 'ALTER … OWNER TO']]],
+  ['Server (every database)', [['srv_stats', 'See all sessions', 'pg_read_all_stats'], ['srv_monitor', 'Monitoring', 'pg_monitor'], ['srv_signal', 'End other sessions', 'pg_signal_backend']]],
+];
+const ADM_KIND = Object.fromEntries(ADM_KINDS.flatMap(([, items]) => items.map(([k, label, sqlText]) => [k, { label, sql: sqlText }])));
+const ADM_PRESETS = {
+  read: ['db_connect', 't_select'],
+  write: ['db_connect', 'db_temp', 't_select', 't_insert', 't_update', 't_delete', 'seq_use', 'fn_exec'],
+  support: ['db_connect', 'db_temp', 't_select', 't_insert', 't_update', 't_delete', 'seq_use', 'fn_exec', 'srv_stats'],
+  admin: Object.keys(ADM_KIND).filter((k) => k !== 'own_all'),
+};
+
+/** Databases this login can connect to, cached per server. */
+async function admDatabases() {
+  const sid = state.route.sid;
+  if (!ADM.dbs || ADM.dbs.sid !== sid) {
+    const rows = await api('GET', `/api/servers/${enc(sid)}/databases`);
+    ADM.dbs = Object.assign(rows.filter((r) => r.allow_connections !== false), { sid });
+  }
+  if (!ADM.accDb || !ADM.dbs.some((x) => x.name === ADM.accDb)) {
+    const remembered = store('admin.accessDb.' + sid);
+    ADM.accDb = (ADM.dbs.find((x) => x.name === remembered) || ADM.dbs.find((x) => x.name !== 'postgres') || ADM.dbs[0] || {}).name || null;
+  }
+  return ADM.dbs;
+}
+
+function admDbSelect(onPick) {
+  const s = el('select', { class: 'input', style: 'width: auto; min-width: 180px', 'aria-label': 'Database' },
+    ADM.dbs.map((x) => el('option', { value: x.name, selected: x.name === ADM.accDb }, x.name)));
+  s.onchange = () => { ADM.accDb = s.value; store('admin.accessDb.' + state.route.sid, s.value); onPick(); };
+  return s;
+}
+
+function admSqlDetails(sqlText) {
+  return el('details', { class: 'adv', style: 'margin-top: 12px' }, el('summary', null, icon('chevron'), `Show SQL (${fmt.plural(sqlText.length, 'statement')})`),
+    el('pre', { class: 'mono', style: 'white-space: pre-wrap; word-break: break-word; max-height: 32vh; overflow: auto; margin: 0; padding: 12px; background: var(--surface-2); border-radius: var(--radius-sm); font-size: 12px', text: sqlText.join('\n') }),
+    el('button', { class: 'btn sm', type: 'button', style: 'margin-top: 8px', onclick: async () => {
+      try { await navigator.clipboard.writeText(sqlText.join('\n') + '\n'); toast('SQL copied.', 'ok'); } catch (e) { toastError(e); } } }, icon('copy'), 'Copy SQL'));
+}
+
+/* ---------------------------------------------------------------- tab: users */
+
+async function admUsersTab(box, token, cached) {
+  if (!(cached && ADM.roles && ADM.roles.sid === state.route.sid) && !(await admLoadRoles(box, token, 'users'))) return;
+  const caps = ADM.roles.capabilities;
+  const reload = () => admUsersTab(box, token);
+  const can = caps.can_manage_roles;
+  const f = {
+    name: el('input', { class: 'input mono', id: 'adm-new-user', placeholder: 'e.g. app_user', autocomplete: 'off', spellcheck: 'false', disabled: !can }),
+    pw: el('input', { class: 'input mono', id: 'adm-new-user-pw', type: 'password', autocomplete: 'new-password', placeholder: 'Password', disabled: !can }),
+  };
+  const gen = el('button', { class: 'btn', type: 'button', disabled: !can, onclick: () => { f.pw.value = admGenPassword(); f.pw.type = 'text'; } }, icon('key'), 'Generate');
+  const copy = el('button', { class: 'btn icon-only', type: 'button', 'aria-label': 'Copy the password', disabled: !can, onclick: async () => {
+    if (!f.pw.value) return; try { await navigator.clipboard.writeText(f.pw.value); toast('Password copied.', 'ok'); } catch (e) { toastError(e); } } }, icon('copy'));
+  const create = el('button', { class: 'btn primary', type: 'button', disabled: !can, title: can ? null : 'This login needs CREATEROLE or superuser' }, icon('plus'), 'Create user');
+  create.onclick = async () => {
+    const name = f.name.value;
+    if (!name) { toast('Enter a user name.', 'warn'); f.name.focus(); return; }
+    if (!f.pw.value && !(await confirmBox({ title: 'Create the user without a password?', confirmLabel: 'Create without password',
+      message: 'It cannot log in with a password until you set one with Change password.' }))) return;
+    busy(create, true, 'Creating…');
+    try {
+      await api('POST', `/api/servers/${enc(state.route.sid)}/admin/roles`, { name, login: true, password: f.pw.value || undefined });
+      toast(`User ${name} created. Put it in groups on the Membership tab.`, 'ok');
+      reload();
+    } catch (e) { busy(create, false); toastError(e, 'Not created'); }
+  };
+  f.pw.addEventListener('keydown', (e) => { if (e.key === 'Enter') create.click(); });
+
+  const users = admUsersOf();
+  const q = ADM.roleFilter.toLowerCase();
+  const rows = users.filter((r) => !q || r.name.toLowerCase().includes(q));
+  const expired = (r) => r.valid_until && new Date(r.valid_until) < new Date();
+  const search = el('input', { class: 'input', placeholder: 'Search users', value: ADM.roleFilter, 'aria-label': 'Search users' });
+  search.oninput = () => { ADM.roleFilter = search.value; admUsersTab(box, token, true).then(() => { const s = box.querySelector('[aria-label="Search users"]'); if (s) { s.focus(); s.setSelectionRange(s.value.length, s.value.length); } }); };
+
+  clear(box,
+    el('div', { class: 'card', style: 'margin-bottom: 14px' },
+      el('div', { style: 'padding: 14px 18px 0' }, el('b', { text: 'New user' })),
+      el('div', { style: 'padding: 14px 18px; display: grid; gap: 10px' },
+        el('div', { class: 'row', style: 'gap: 10px; flex-wrap: wrap; align-items: flex-end' },
+          el('div', { class: 'field', style: 'flex: 1; min-width: 180px' }, el('label', { for: 'adm-new-user' }, 'User name'), f.name),
+          el('div', { class: 'field', style: 'flex: 1.4; min-width: 220px' }, el('label', { for: 'adm-new-user-pw' }, 'Password'),
+            el('div', { class: 'row', style: 'gap: 6px; flex-wrap: nowrap' }, f.pw, gen, copy)),
+          create),
+        el('div', { class: 'hint', text: 'The password goes to PostgreSQL only as a SCRAM-SHA-256 hash made on this PC; the app never saves it. Copy a generated one now.' }))),
+    el('div', { class: 'card' },
+      el('div', { class: 'toolbar' }, el('div', { class: 'search' }, icon('search'), search), el('div', { class: 'grow' }),
+        el('span', { class: 'subtle', text: fmt.plural(users.length, 'user') })),
+      rows.length ? el('div', { class: 'table-wrap' }, el('table', { class: 't' },
+        el('thead', null, el('tr', null, ['User', 'Password expires', 'Status', 'Sessions', ''].map((h) => el('th', { text: h })))),
+        el('tbody', null, rows.map((r) => el('tr', null,
+          el('td', null, el('div', { class: 'person' }, admAvatar(r), el('div', { style: 'min-width: 0' },
+            el('div', { class: 'nm' }, r.name, r.is_me ? el('span', { class: 'badge info', style: 'margin-left: 6px', text: 'you' }) : null),
+            r.comment ? el('div', { class: 'sub', text: r.comment }) : null))),
+          el('td', { class: r.valid_until ? null : 'subtle', text: r.valid_until ? new Date(r.valid_until).toLocaleDateString() : 'Never' }),
+          el('td', null, r.superuser ? el('span', { class: 'badge accent' }, icon('shield'), 'Superuser')
+            : expired(r) ? el('span', { class: 'badge danger', text: 'Password expired' }) : el('span', { class: 'badge ok', text: 'Can log in' })),
+          el('td', { class: 'subtle', text: r.sessions ? String(r.sessions) : '—' }),
+          el('td', null, el('div', { class: 'actions' },
+            el('button', { class: 'btn sm', type: 'button', disabled: !r.can_manage, title: r.can_manage ? null : 'This login may not change it',
+              onclick: () => admPasswordModal(r, reload) }, icon('key'), 'Change password'),
+            el('button', { class: 'btn sm ghost icon-only', type: 'button', 'aria-label': `More for ${r.name}`, onclick: (e) => menu(e.currentTarget, [
+              { icon: 'settings', label: 'Settings (rename, limits, permissions)…', disabled: !r.can_manage, action: () => admUserModal(r, reload) },
+              '-',
+              { icon: 'trash', label: 'Delete user', danger: true, disabled: !r.can_manage || r.is_me,
+                title: r.is_me ? 'The login the app uses cannot delete itself' : null, action: () => admDropRole(r, reload) }]) }, icon('more')))))))))
+        : el('div', { class: 'empty' }, el('div', { class: 'ic' }, icon('user')), el('h3', { text: q ? 'No user matches' : 'No users yet' }),
+          el('p', { text: q ? 'Try another search.' : 'Create the first one above. Then give it access by putting it in a group on the Membership tab.' }))));
+}
+
+function admPasswordModal(r, reload) {
+  const pw = el('input', { class: 'input mono', id: 'adm-pw-new', type: 'password', autocomplete: 'new-password' });
+  const pw2 = el('input', { class: 'input mono', id: 'adm-pw-again', type: 'password', autocomplete: 'new-password' });
+  const until = el('input', { class: 'input', id: 'adm-pw-until', type: 'date', value: r.valid_until ? r.valid_until.slice(0, 10) : '' });
+  const reveal = () => { pw.type = 'text'; pw2.type = 'text'; };
+  const gen = el('button', { class: 'btn sm', type: 'button', onclick: () => { const p = admGenPassword(); pw.value = p; pw2.value = p; reveal(); } }, icon('key'), 'Generate');
+  const show = el('button', { class: 'btn sm', type: 'button', onclick: () => { const t = pw.type === 'password' ? 'text' : 'password'; pw.type = t; pw2.type = t; } }, 'Show');
+  const copy = el('button', { class: 'btn sm icon-only', type: 'button', 'aria-label': 'Copy', onclick: async () => {
+    if (!pw.value) return; try { await navigator.clipboard.writeText(pw.value); toast('Password copied.', 'ok'); } catch (e) { toastError(e); } } }, icon('copy'));
+  const save = el('button', { class: 'btn primary', type: 'button' }, 'Change password');
+  const cancel = el('button', { class: 'btn', type: 'button' }, 'Cancel');
+  const m = modal({ title: `Change password for ${r.name}`, iconName: 'key', sub: r.sessions ? `${fmt.plural(r.sessions, 'session')} open: they stay connected` : null,
+    body: [el('div', { class: 'form-grid' },
+      el('div', { class: 'field span-2' }, el('label', { for: 'adm-pw-new' }, 'New password'), el('div', { class: 'row', style: 'gap: 6px; flex-wrap: nowrap' }, pw, show, gen, copy)),
+      el('div', { class: 'field span-2' }, el('label', { for: 'adm-pw-again' }, 'Type it again'), pw2),
+      el('div', { class: 'field' }, el('label', { for: 'adm-pw-until' }, 'Expires on'), until, el('div', { class: 'hint', text: 'Empty = never.' }))),
+    el('div', { class: 'alert info', style: 'margin-top: 14px' }, icon('info'), el('div', { class: 'body',
+      text: 'Apps that log in as this user need the new password too (e.g. application.properties) before they reconnect.' }))],
+    actions: [cancel, save] });
+  cancel.onclick = () => m.close();
+  save.onclick = async () => {
+    m.error('');
+    if (!pw.value) { m.error('Enter the new password.'); return; }
+    if (pw.value !== pw2.value) { m.error('The two passwords are different.'); return; }
+    const spec = { password: pw.value };
+    const u = until.value || null;
+    if (u !== (r.valid_until ? r.valid_until.slice(0, 10) : null)) spec.valid_until = u;
+    busy(save, true, 'Changing…');
+    try {
+      await api('PATCH', `/api/servers/${enc(state.route.sid)}/admin/roles/${enc(r.name)}`, spec);
+      m.close();
+      toast(`Password of ${r.name} changed.`, 'ok');
+      reload();
+    } catch (e) { busy(save, false); m.error(e.message); }
+  };
+}
+
+/* ---------------------------------------------------------------- tab: groups & access */
+
+async function admGroupsTab(box, token) {
+  if (!(await admLoadRoles(box, token, 'groups'))) return;
+  try { await admDatabases(); } catch (e) { if (!stale(token)) errorCard(box, e, () => admGroupsTab(box, token)); return; }
+  if (stale(token) || ADM.sub !== 'groups') return;
+  const groups = admGroupsOf();
+  if (!ADM.grpSel || !admRole(ADM.grpSel) || admRole(ADM.grpSel).login) ADM.grpSel = (groups[0] || {}).name || null;
+  const left = el('div', { class: 'card' });
+  const right = el('div');
+  clear(box, el('div', { class: 'adm-split' }, left, right));
+  admDrawGroupList(left, right, token);
+  admLoadGroup(right, token);
+}
+
+function admDrawGroupList(left, right, token) {
+  const caps = ADM.roles.capabilities;
+  const name = el('input', { class: 'input mono', id: 'adm-new-group', placeholder: 'e.g. grp_read', autocomplete: 'off', spellcheck: 'false', disabled: !caps.can_manage_roles });
+  const create = el('button', { class: 'btn primary', type: 'button', disabled: !caps.can_manage_roles, title: caps.can_manage_roles ? null : 'This login needs CREATEROLE or superuser' }, 'Create');
+  create.onclick = async () => {
+    if (!name.value) { name.focus(); return; }
+    busy(create, true, '…');
+    try {
+      await api('POST', `/api/servers/${enc(state.route.sid)}/admin/roles`, { name: name.value, login: false });
+      toast(`Group ${name.value} created. Now choose its access.`, 'ok');
+      ADM.grpSel = name.value; ADM.grp = null;
+      admGroupsTab(left.parentNode.parentNode, token);
+    } catch (e) { busy(create, false); toastError(e, 'Not created'); }
+  };
+  name.addEventListener('keydown', (e) => { if (e.key === 'Enter') create.click(); });
+  const pick = async (g) => {
+    if (g === ADM.grpSel) return;
+    if (!(await admLeaveGroup())) return;
+    ADM.grpSel = g; ADM.grp = null;
+    admDrawGroupList(left, right, token);
+    admLoadGroup(right, token);
+  };
+  const groups = admGroupsOf();
+  clear(left,
+    el('div', { style: 'padding: 12px; display: grid; gap: 6px; border-bottom: 1px solid var(--border)' },
+      el('label', { class: 'label', for: 'adm-new-group', text: 'New group' }),
+      el('div', { class: 'row', style: 'gap: 6px; flex-wrap: nowrap' }, name, create)),
+    el('div', { class: 'who-list' },
+      groups.length ? el('div', { class: 'grp', text: `Groups (${groups.length})` }) : null,
+      groups.map((g) => el('button', { type: 'button', class: g.name === ADM.grpSel ? 'on' : '', 'aria-current': g.name === ADM.grpSel ? 'true' : null, onclick: () => pick(g.name) },
+        el('div', { class: 'person' }, admAvatar(g, 'sm'), el('div', { style: 'min-width: 0' }, el('div', { class: 'nm', text: g.name }),
+          el('div', { class: 'sub', text: g.comment || fmt.plural(g.members.length, 'member') }))))),
+      groups.length ? null : el('div', { class: 'subtle', style: 'padding: 12px 8px', text: 'No groups yet. Type a name above, e.g. grp_read for read-only access.' })));
+}
+
+/** Unsaved access choices for the selected group: ask before throwing them away. */
+async function admLeaveGroup() {
+  if (!ADM.grp || !admGroupChanges().count) return true;
+  return confirmBox({ title: 'Discard the access changes?', danger: true, confirmLabel: 'Discard', message: `The changes for ${ADM.grp.role.name} are not applied yet.` });
+}
+
+async function admLoadGroup(right, token) {
+  const name = ADM.grpSel;
+  if (!name) {
+    clear(right, el('div', { class: 'card' }, el('div', { class: 'empty' }, el('div', { class: 'ic' }, icon('users')), el('h3', { text: 'Start with a group' }),
+      el('p', { text: 'A group holds access, for example grp_read = read every table. Create one on the left, choose what it may do, then put users in it on the Membership tab.' }))));
+    return;
+  }
+  if (!ADM.accDb) { clear(right, el('div', { class: 'card' }, el('div', { class: 'empty' }, el('h3', { text: 'No database this login can connect to' })))); return; }
+  loadingView(right, `Reading what ${name} may do in ${ADM.accDb}…`);
+  try {
+    const qs = `db=${enc(ADM.accDb)}&role=${enc(name)}` + (ADM.grpSchema ? `&schema=${enc(ADM.grpSchema)}` : '');
+    const d = await api('GET', `/api/servers/${enc(state.route.sid)}/admin/group-access?${qs}`);
+    if (stale(token) || ADM.sub !== 'groups' || ADM.grpSel !== name) return;
+    if (!ADM.grpSchema) ADM.grpSchemas = Object.assign([...d.schemas], { db: ADM.accDb });
+    ADM.grp = d;
+    ADM.grpOn = new Set(Object.keys(d.kinds).filter((k) => d.kinds[k].state === 'all'));
+    ADM.grpOff = new Set();
+    ADM.grpFuture = d.future;
+    admDrawGroup(right, token);
+  } catch (e) {
+    if (stale(token)) return;
+    if (e.code === 'not_found' && ADM.grpSchema) { ADM.grpSchema = null; admLoadGroup(right, token); return; }
+    errorCard(right, e, () => admLoadGroup(right, token));
+  }
+}
+
+/** What the user changed: kinds to add, kinds to remove, and the "created later" switch. */
+function admGroupChanges() {
+  const d = ADM.grp;
+  if (!d) return { add: [], remove: [], future: null, count: 0 };
+  const add = [], remove = [];
+  for (const [k, v] of Object.entries(d.kinds)) {
+    const on = ADM.grpOn.has(k);
+    if (on && v.state !== 'all') add.push(k);
+    if (!on && ADM.grpOff.has(k) && (v.state === 'all' || v.state === 'some')) remove.push(k);
+  }
+  const future = ADM.grpFuture !== d.future ? ADM.grpFuture : null;
+  return { add, remove, future, count: add.length + remove.length + (future === null ? 0 : 1) };
+}
+
+function admDrawGroup(right, token) {
+  const d = ADM.grp, role = admRole(d.role.name) || d.role;
+  const caps = d.capabilities;
+  const reloadGroup = () => admLoadGroup(right, token);
+  const schemaSel = el('select', { class: 'input', style: 'width: auto; min-width: 160px', 'aria-label': 'Schema' },
+    el('option', { value: '', selected: !ADM.grpSchema }, 'All schemas'),
+    (ADM.grpSchemas && ADM.grpSchemas.db === ADM.accDb ? ADM.grpSchemas : d.schemas).map((n) => el('option', { value: n, selected: ADM.grpSchema === n }, n)));
+  schemaSel.onchange = async () => { if (!(await admLeaveGroup())) { schemaSel.value = ADM.grpSchema || ''; return; } ADM.grpSchema = schemaSel.value || null; reloadGroup(); };
+  const dbSel = el('select', { class: 'input', style: 'width: auto; min-width: 180px', 'aria-label': 'Database' },
+    ADM.dbs.map((x) => el('option', { value: x.name, selected: x.name === ADM.accDb }, x.name)));
+  dbSel.onchange = async () => {
+    if (!(await admLeaveGroup())) { dbSel.value = ADM.accDb; return; }
+    ADM.accDb = dbSel.value; store('admin.accessDb.' + state.route.sid, dbSel.value); ADM.grpSchema = null; reloadGroup();
+  };
+
+  const picker = el('div');
+  const summary = el('div');
+  const futureBox = el('input', { type: 'checkbox', checked: ADM.grpFuture, onchange: (e) => { ADM.grpFuture = e.target.checked; drawSummary(); } });
+  const scopeText = ADM.grpSchema ? `schema ${ADM.grpSchema}` : `all ${fmt.plural(d.schemas.length, 'schema')}`;
+
+  const drawSummary = () => {
+    const ch = admGroupChanges();
+    const reset = el('button', { class: 'btn', type: 'button', disabled: !ch.count, onclick: () => {
+      ADM.grpOn = new Set(Object.keys(d.kinds).filter((k) => d.kinds[k].state === 'all')); ADM.grpOff = new Set(); ADM.grpFuture = d.future;
+      futureBox.checked = d.future; drawPicker(); drawSummary(); } }, 'Reset');
+    const confirmBtn = el('button', { class: 'btn primary', type: 'button', disabled: !ch.count, onclick: () => admConfirmGroup(confirmBtn, reloadGroup) }, icon('check'), 'Confirm');
+    const parts = [...ch.add.map((k) => `+ ${ADM_KIND[k].label}`), ...ch.remove.map((k) => `− ${ADM_KIND[k].label}`),
+      ch.future === null ? null : (ch.future ? '+ objects created later' : '− objects created later')].filter(Boolean);
+    clear(summary, el('div', { class: 'row', style: 'gap: 10px; padding-top: 4px' },
+      el('span', { class: ch.count ? '' : 'subtle', style: 'font-size: 12.5px; min-width: 0; flex: 1' }, ch.count ? el('b', { text: `${fmt.plural(ch.count, 'change')}: ` }) : 'No changes yet.', parts.join(', ')),
+      reset, confirmBtn));
+  };
+
+  const drawPicker = () => clear(picker, admAccessPicker(d, () => { drawSummary(); }));
+
+  const members = role.members || [];
+  clear(right,
+    el('div', { class: 'card' },
+      el('div', { class: 'acc-head', style: 'border-bottom: 1px solid var(--border)' },
+        el('div', { class: 'person', style: 'gap: 12px' }, admAvatar(role, 'lg'), el('div', null,
+          el('h4', null, d.role.name, el('span', { class: 'badge ok', text: 'group' })),
+          el('div', { class: 'subtle', style: 'font-size: 12.5px' }, members.length ? `Members: ${members.join(', ')}` : 'No members yet: add users on the Membership tab'))),
+        el('div', { class: 'grow' }),
+        el('button', { class: 'btn sm', type: 'button', disabled: !role.can_manage, onclick: () => admGroupModal(role, () => { ADM.roles = null; admGroupsTab(right.parentNode.parentNode, token); }) }, icon('edit'), 'Rename / describe'),
+        el('button', { class: 'btn sm', type: 'button', title: 'Set a different level for single tables', onclick: () => { ADM.accRole = d.role.name; ADM.acc = null; ADM.go('advanced'); } }, icon('settings'), 'Table by table'),
+        el('button', { class: 'btn sm danger', type: 'button', disabled: !role.can_manage, onclick: () => admDropRole(role, () => { ADM.grpSel = null; ADM.roles = null; admGroupsTab(right.parentNode.parentNode, token); }) }, icon('trash'), 'Delete group')),
+      el('div', { style: 'padding: 16px 18px; display: grid; gap: 14px' },
+        el('div', { class: 'row', style: 'gap: 14px; flex-wrap: wrap; align-items: flex-end' },
+          el('div', { class: 'field' }, el('label', null, 'Database'), dbSel),
+          el('div', { class: 'field' }, el('label', null, 'Schema'), schemaSel),
+          el('div', { class: 'grow' }),
+          el('span', { class: 'subtle', style: 'font-size: 12.5px', text: `${fmt.num(d.counts.tables)} tables · ${fmt.num(d.counts.sequences)} sequences · ${fmt.num(d.counts.routines)} functions in ${scopeText}` })),
+        d.role.superuser ? el('div', { class: 'alert warn' }, icon('shield'), el('div', { class: 'body', text: `${d.role.name} is a superuser: it can do everything anyway.` })) : null,
+        !caps.superuser ? el('div', { class: 'alert info' }, icon('info'), el('div', { class: 'body',
+          text: `${caps.user} is not a superuser: it can only give access to objects it owns. PostgreSQL refuses the rest and says which.` })) : null,
+        el('div', { class: 'field' }, el('label', null, 'Access'), picker),
+        el('label', { class: 'check' }, futureBox, el('span', null, el('span', { class: 't', text: 'Also for tables, sequences and functions created later' }),
+          el('span', { class: 'd', text: d.creators.length ? `When ${d.creators.join(' or ')} creates them in ${scopeText}, so new tables don't need granting again.` : 'No other creator to cover.' }))),
+        summary)));
+  drawPicker();
+  drawSummary();
+}
+
+/** The multi-select: chosen access as chips; the list of every kind opens below with search and quick picks. */
+function admAccessPicker(d, changed) {
+  const wrap = el('div', { class: 'ms', style: 'box-shadow: none' });
+  const field = el('div', { class: 'ms-field', role: 'button', tabindex: '0', 'aria-expanded': ADM.grpOpen ? 'true' : 'false', style: 'cursor: pointer' });
+  const panel = el('div');
+  const find = el('input', { class: 'input', placeholder: 'Search access, e.g. delete or TRUNCATE', 'aria-label': 'Search access', style: 'margin: 8px 8px 0; width: calc(100% - 16px)' });
+  const toggle = (k, on) => {
+    if (on) { ADM.grpOn.add(k); ADM.grpOff.delete(k); } else { ADM.grpOn.delete(k); ADM.grpOff.add(k); }
+  };
+  const ownGuard = async (k, on) => {
+    if (k === 'own_all' && on && !(await confirmBox({ title: `Make ${d.role.name} the owner of everything?`, danger: true, confirmLabel: 'Yes, make it the owner', typed: d.role.name,
+      message: 'Owners can ALTER, DROP and replace every table and function here, and give access to others. Members of the group get the same power.' }))) return false;
+    return true;
+  };
+  const stateNote = (k) => {
+    const v = d.kinds[k];
+    if (!v) return '';
+    if (v.state === 'na') return 'nothing here';
+    if (v.state === 'owner') return 'owns it';
+    if (v.state === 'some' && !ADM.grpOn.has(k) && !ADM.grpOff.has(k)) return `only ${v.have} of ${v.total}`;
+    return '';
+  };
+  const draw = () => {
+    const chosen = Object.keys(ADM_KIND).filter((k) => ADM.grpOn.has(k) || (d.kinds[k] && d.kinds[k].state === 'owner'));
+    const partial = Object.keys(ADM_KIND).filter((k) => d.kinds[k] && d.kinds[k].state === 'some' && !ADM.grpOn.has(k) && !ADM.grpOff.has(k));
+    clear(field,
+      chosen.map((k) => el('span', { class: 'chip on', title: ADM_KIND[k].sql }, ADM_KIND[k].label,
+        d.kinds[k].state === 'owner' ? null : el('button', { type: 'button', class: 'x', 'aria-label': `Remove ${ADM_KIND[k].label}`, style: 'all: unset; cursor: pointer; padding-left: 2px',
+          onclick: (e) => { e.stopPropagation(); toggle(k, false); draw(); changed(); } }, '✕'))),
+      partial.map((k) => el('span', { class: 'chip', style: 'border-color: var(--warn); color: var(--warn)', title: `Only ${d.kinds[k].have} of ${d.kinds[k].total}: tick it to give all, or untick to take it away` },
+        `${ADM_KIND[k].label} ${d.kinds[k].have}/${d.kinds[k].total}`)),
+      !chosen.length && !partial.length ? el('span', { class: 'subtle', style: 'font-size: 12.5px', text: 'No access yet: click to choose' }) : null,
+      el('span', { class: 'grow' }),
+      el('span', { class: 'subtle', style: 'font-size: 12px; white-space: nowrap' }, ADM.grpOpen ? 'Close ▴' : 'Choose ▾'));
+    if (!ADM.grpOpen) { clear(panel); return; }
+    const q = find.value.toLowerCase();
+    const groups = ADM_KINDS.map(([title, items]) => [title, items.filter(([k, label, s]) => !q || label.toLowerCase().includes(q) || s.toLowerCase().includes(q))]).filter(([, items]) => items.length);
+    const opt = ([k, label, s]) => {
+      const v = d.kinds[k] || { state: 'na' };
+      const disabled = v.state === 'na' || v.state === 'owner';
+      const on = ADM.grpOn.has(k) || v.state === 'owner';
+      const cb = el('input', { type: 'checkbox', checked: on, disabled });
+      if (v.state === 'some' && !ADM.grpOn.has(k) && !ADM.grpOff.has(k)) cb.indeterminate = true;
+      cb.onchange = async () => {
+        const want = cb.checked;
+        if (!(await ownGuard(k, want))) { cb.checked = false; return; }
+        toggle(k, want); draw(); changed();
+      };
+      const note = stateNote(k);
+      return el('label', { class: 'ms-opt', style: disabled ? 'opacity: .55; cursor: default' : 'cursor: pointer' }, cb,
+        el('span', null, label, note ? el('span', { class: 'badge ' + (v.state === 'some' ? 'warn' : ''), style: 'margin-left: 6px', text: note }) : null,
+          el('span', { class: 'd mono', text: s })));
+    };
+    const half = Math.ceil(groups.length / 2);
+    const col = (list) => el('div', { class: 'ms-col' }, list.map(([title, items]) => [el('div', { class: 'ms-grp', text: title }), items.map(opt)]));
+    const preset = (key, label) => el('button', { type: 'button', class: 'chip', onclick: () => {
+      for (const k of Object.keys(ADM_KIND)) {
+        const v = d.kinds[k];
+        if (!v || v.state === 'na' || v.state === 'owner' || k === 'own_all') continue;
+        toggle(k, key !== 'clear' && ADM_PRESETS[key].includes(k));
+      }
+      draw(); changed();
+    } }, label);
+    clear(panel, find,
+      groups.length ? el('div', { class: 'ms-list' }, col(groups.slice(0, half)), col(groups.slice(half)))
+        : el('div', { class: 'subtle', style: 'padding: 12px', text: 'No access matches.' }),
+      el('div', { class: 'presets' }, 'Quick pick:', preset('read', 'Read only'), preset('write', 'Read & write'), preset('support', 'Support'),
+        preset('admin', 'Admin'), preset('clear', 'Clear'), el('span', { class: 'grow' }),
+        el('button', { type: 'button', class: 'btn sm', onclick: () => { ADM.grpOpen = false; draw(); } }, 'Done')));
+  };
+  find.oninput = () => { draw(); find.focus(); };
+  const flip = () => { ADM.grpOpen = !ADM.grpOpen; field.setAttribute('aria-expanded', ADM.grpOpen ? 'true' : 'false'); draw(); if (ADM.grpOpen) find.focus(); };
+  field.onclick = flip;
+  field.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); flip(); } };
+  draw();
+  return clear(wrap, field, panel);
+}
+
+async function admConfirmGroup(btn, reloadGroup) {
+  const d = ADM.grp;
+  const ch = admGroupChanges();
+  const payload = { db: d.database, role: d.role.name, schema: ADM.grpSchema, add: ch.add, remove: ch.remove, future: ch.future };
+  busy(btn, true, 'Checking…');
+  let sqlText;
+  try { sqlText = (await api('POST', `/api/servers/${enc(state.route.sid)}/admin/group-access/preview`, payload)).sql; }
+  catch (e) { busy(btn, false); toastError(e, 'Could not prepare'); return; }
+  busy(btn, false);
+  if (!sqlText.length) { toast('Nothing to change: it already has that access.', 'info'); reloadGroup(); return; }
+  const where = ADM.grpSchema ? `schema ${ADM.grpSchema} of ${d.database}` : d.database;
+  const lines = [...ch.add.map((k) => `Give: ${ADM_KIND[k].label}`), ...ch.remove.map((k) => `Take away: ${ADM_KIND[k].label}`),
+    ch.future === true ? 'Also for tables, sequences and functions created later' : null,
+    ch.future === false ? 'No longer for objects created later' : null].filter(Boolean);
+  const ok = await confirmBox({ title: `Change the access of ${d.role.name}?`, confirmLabel: 'Confirm',
+    message: `In ${where}, all at once (all or nothing):`,
+    extra: [el('ul', { class: 'plain-list' }, lines.map((l) => el('li', { text: l }))), admSqlDetails(sqlText)] });
+  if (!ok) return;
+  busy(btn, true, 'Applying…');
+  try {
+    await api('POST', `/api/servers/${enc(state.route.sid)}/admin/group-access`, payload);
+    toast(`Access of ${d.role.name} updated.`, 'ok');
+    reloadGroup();
+  } catch (e) { busy(btn, false); toastError(e, 'Not changed'); }
+}
+
+/* ---------------------------------------------------------------- tab: membership */
+
+async function admMembershipTab(box, token) {
+  if (!(await admLoadRoles(box, token, 'membership'))) return;
+  ADM.memPending = new Map();
+  admDrawMembership(box, token);
+}
+
+function admDrawMembership(box, token) {
+  const caps = ADM.roles.capabilities;
+  const groups = admGroupsOf();
+  const q = ADM.memFilter.toLowerCase();
+  const rowsAll = [...admUsersOf(), ...(ADM.memGroups ? groups : [])];
+  const rows = rowsAll.filter((r) => !q || r.name.toLowerCase().includes(q));
+  const isMember = (row, g) => {
+    const key = row.name + '\u0000' + g.name;
+    return ADM.memPending.has(key) ? ADM.memPending.get(key) : row.member_of.some((m) => m.name === g.name);
+  };
+  const was = (row, g) => row.member_of.some((m) => m.name === g.name);
+  const redraw = () => admDrawMembership(box, token);
+  const search = el('input', { class: 'input', placeholder: 'Search users', value: ADM.memFilter, 'aria-label': 'Search members' });
+  search.oninput = () => { ADM.memFilter = search.value; redraw(); const s = box.querySelector('[aria-label="Search members"]'); s.focus(); s.setSelectionRange(s.value.length, s.value.length); };
+  const showGroups = el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: ADM.memGroups, onchange: (e) => { ADM.memGroups = e.target.checked; redraw(); } }),
+    el('span', null, el('span', { class: 't', text: 'Groups inside groups' }), el('span', { class: 'd', text: 'show groups as rows too' })));
+
+  const changes = [...ADM.memPending].map(([key, on]) => { const [member, group] = key.split('\u0000'); return { member, group, on }; });
+  const bar = changes.length ? el('div', { class: 'changes-bar' }, el('span', { class: 'dot' }),
+    el('div', { class: 'grow', style: 'min-width: 0' }, el('b', { text: `${fmt.plural(changes.length, 'change')} not saved yet` }),
+      el('div', { class: 'subtle', style: 'font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap',
+        text: changes.slice(0, 4).map((c) => `${c.member} ${c.on ? '→' : '✕'} ${c.group}`).join(' · ') + (changes.length > 4 ? ' …' : '') })),
+    el('button', { class: 'btn', type: 'button', onclick: () => { ADM.memPending.clear(); redraw(); } }, 'Discard'),
+    (() => { const b = el('button', { class: 'btn primary', type: 'button', onclick: () => admSaveMembership(b, changes, box, token) }, icon('check'), 'Save'); return b; })()) : null;
+
+  let table;
+  if (!groups.length) {
+    table = el('div', { class: 'empty' }, el('div', { class: 'ic' }, icon('users')), el('h3', { text: 'No groups yet' }),
+      el('p', { text: 'Create groups and their access on the Groups & access tab first.' }),
+      el('button', { class: 'btn primary', type: 'button', onclick: () => ADM.go('groups') }, 'Go to Groups & access'));
+  } else if (!rows.length) {
+    table = el('div', { class: 'empty' }, el('h3', { text: q ? 'No user matches' : 'No users yet' }),
+      q ? null : el('button', { class: 'btn primary', type: 'button', onclick: () => ADM.go('users') }, 'Go to Users'));
+  } else {
+    table = el('div', { class: 'table-wrap' }, el('table', { class: 't mx' },
+      el('thead', null, el('tr', null, el('th', { text: ADM.memGroups ? 'User or group' : 'User' }),
+        groups.map((g) => el('th', { style: 'text-align: center', title: g.comment || null }, g.name)))),
+      el('tbody', null, rows.map((row) => {
+        const dirty = groups.some((g) => isMember(row, g) !== was(row, g));
+        return el('tr', { class: dirty ? 'dirty' : '' },
+          el('td', null, el('div', { class: 'person' }, admAvatar(row, 'sm'), el('span', { class: 'nm', text: row.name }),
+            dirty ? el('span', { class: 'badge accent', text: 'changed' }) : null)),
+          groups.map((g) => {
+            const self = g.name === row.name;
+            const cb = el('input', { type: 'checkbox', checked: !self && isMember(row, g), disabled: self || !caps.can_manage_roles,
+              'aria-label': `${row.name} in ${g.name}`, title: self ? 'A group cannot be inside itself' : null });
+            cb.onchange = () => {
+              const key = row.name + '\u0000' + g.name;
+              if (cb.checked === was(row, g)) ADM.memPending.delete(key); else ADM.memPending.set(key, cb.checked);
+              redraw();
+            };
+            return el('td', { style: 'text-align: center' }, cb);
+          }));
+      }))));
+  }
+  clear(box,
+    el('div', { class: 'card' },
+      el('div', { class: 'toolbar' }, el('div', { class: 'search' }, icon('search'), search), showGroups, el('div', { class: 'grow' }),
+        el('span', { class: 'subtle', style: 'font-size: 12.5px', text: 'Tick to put a user in a group. It then gets all of the group’s access.' })),
+      table),
+    bar);
+}
+
+async function admSaveMembership(btn, changes, box, token) {
+  const add = changes.filter((c) => c.on).map(({ group, member }) => ({ group, member }));
+  const remove = changes.filter((c) => !c.on).map(({ group, member }) => ({ group, member }));
+  busy(btn, true, 'Checking…');
+  let sqlText;
+  try { sqlText = (await api('POST', `/api/servers/${enc(state.route.sid)}/admin/memberships/preview`, { add, remove })).sql; }
+  catch (e) { busy(btn, false); toastError(e, 'Could not prepare'); return; }
+  busy(btn, false);
+  const ok = await confirmBox({ title: `Save ${fmt.plural(changes.length, 'membership change')}?`, confirmLabel: 'Save', message: 'All at once (all or nothing):',
+    extra: [el('ul', { class: 'plain-list' }, [...add.map((c) => el('li', { text: `Put ${c.member} in ${c.group}` })),
+      ...remove.map((c) => el('li', { text: `Take ${c.member} out of ${c.group}` }))]), admSqlDetails(sqlText)] });
+  if (!ok) return;
+  busy(btn, true, 'Saving…');
+  try {
+    await api('POST', `/api/servers/${enc(state.route.sid)}/admin/memberships`, { add, remove });
+    toast('Memberships saved.', 'ok');
+    ADM.memPending.clear();
+    admMembershipTab(box, token);
+  } catch (e) { busy(btn, false); toastError(e, 'Not saved'); }
+}
+
+/* ---------------------------------------------------------------- tab: overview */
+
+async function admOverviewTab(box, token) {
+  try { await admDatabases(); } catch (e) { if (!stale(token)) errorCard(box, e, () => admOverviewTab(box, token)); return; }
+  if (stale(token) || ADM.sub !== 'overview') return;
+  if (!ADM.accDb) { clear(box, el('div', { class: 'card' }, el('div', { class: 'empty' }, el('h3', { text: 'No database this login can connect to' })))); return; }
+  loadingView(box, `Working out who may do what in ${ADM.accDb}…`);
+  try {
+    const d = await api('GET', `/api/servers/${enc(state.route.sid)}/admin/overview?db=${enc(ADM.accDb)}`);
+    if (stale(token) || ADM.sub !== 'overview') return;
+    ADM.ov = d;
+    admDrawOverview(box, token);
+  } catch (e) { if (!stale(token)) errorCard(box, e, () => admOverviewTab(box, token)); }
+}
+
+const ADM_OV_TOTAL = { t_select: 'tables', t_insert: 'tables', t_update: 'tables', t_delete: 'tables', t_truncate: 'tables', t_refs: 'tables',
+  own_all: 'tables', seq_use: 'sequences', fn_exec: 'routines', schema_create: 'schemas' };
+
+function admDrawOverview(box, token) {
+  const d = ADM.ov, t = d.totals;
+  const byName = Object.fromEntries(d.roles.map((r) => [r.name, r]));
+  const rows = d.roles.filter((r) => (ADM.ovGroups ? !r.login : r.login) && (!ADM.ovFilter || r.name.toLowerCase().includes(ADM.ovFilter.toLowerCase())));
+  const chain = (r, seen = new Set()) => r.groups.flatMap((g) => (seen.has(g) ? [] : (seen.add(g), [g, ...(byName[g] ? chain(byName[g], seen) : [])])));
+  /** [state, count]: state all / some / none for one kind of one role. */
+  const val = (r, k) => {
+    const v = r[k];
+    if (typeof v === 'boolean') return [v ? 'all' : 'none', v ? 1 : 0];
+    const total = t[ADM_OV_TOTAL[k]] || 0;
+    return [!v ? 'none' : v >= total ? 'all' : 'some', v];
+  };
+  const via = (r, k) => {
+    const from = r.groups.filter((g) => byName[g] && val(byName[g], k)[0] !== 'none');
+    return from.length ? `from ${from.join(', ')}` : 'given directly or to everyone (PUBLIC)';
+  };
+  const chips = (r) => {
+    if (r.superuser) return [el('span', { class: 'badge accent' }, icon('shield'), 'Superuser: everything')];
+    const out = [];
+    for (const k of Object.keys(ADM_KIND)) {
+      const [st, n] = val(r, k);
+      if (st === 'none') continue;
+      const total = t[ADM_OV_TOTAL[k]];
+      const label = k === 'own_all' ? `Owner of ${n}${st === 'some' ? ` / ${total}` : ''}` : ADM_KIND[k].label + (st === 'some' ? ` ${n}/${total}` : '');
+      out.push(el('span', { class: 'badge ' + (st === 'some' ? 'warn' : k === 'own_all' ? 'accent' : 'info'), title: `${ADM_KIND[k].sql} · ${via(r, k)}` }, label));
+    }
+    return out.length ? out : [el('span', { class: 'subtle', text: 'No access' })];
+  };
+  const expired = (r) => r.valid_until && new Date(r.valid_until) < new Date();
+  const search = el('input', { class: 'input', placeholder: ADM.ovGroups ? 'Search groups' : 'Search users', value: ADM.ovFilter, 'aria-label': 'Search overview' });
+  search.oninput = () => { ADM.ovFilter = search.value; admDrawOverview(box, token); const s = box.querySelector('[aria-label="Search overview"]'); s.focus(); s.setSelectionRange(s.value.length, s.value.length); };
+  const seg = el('div', { class: 'seg' }, [[false, 'Users'], [true, 'Groups']].map(([g, label]) =>
+    el('button', { type: 'button', class: ADM.ovGroups === g ? 'on' : '', onclick: () => { ADM.ovGroups = g; admDrawOverview(box, token); } }, label)));
+  const exportCsv = () => {
+    const kinds = Object.keys(ADM_KIND);
+    const esc = (v) => { const s = String(v ?? ''); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+    const lines = [['name', 'type', 'groups', 'can_log_in', ...kinds].join(',')].concat(d.roles.map((r) =>
+      [r.name, r.login ? 'user' : 'group', chain(r).join(' > '), r.login && !expired(r) ? 'yes' : 'no', ...kinds.map((k) => (typeof r[k] === 'boolean' ? (r[k] ? 'yes' : 'no') : r[k]))].map(esc).join(',')));
+    wsGridDownload(`access_${d.database}.csv`, lines.join('\n') + '\n', 'text/csv');
+  };
+  clear(box,
+    el('div', { class: 'card' },
+      el('div', { class: 'toolbar' },
+        el('div', { class: 'field', style: 'flex-direction: row; align-items: center; gap: 8px' }, el('label', null, 'Database'), admDbSelect(() => admOverviewTab(box, token))),
+        seg, el('div', { class: 'search' }, icon('search'), search), el('div', { class: 'grow' }),
+        el('button', { class: 'btn', type: 'button', onclick: exportCsv }, icon('file'), 'Export CSV'),
+        el('button', { class: 'btn', type: 'button', onclick: () => admOverviewTab(box, token) }, icon('refresh'), 'Refresh')),
+      el('div', { class: 'subtle', style: 'padding: 10px 18px 0; font-size: 12.5px',
+        text: `${d.database}: ${fmt.num(t.tables)} tables, ${fmt.num(t.sequences)} sequences, ${fmt.num(t.routines)} functions in ${fmt.plural(t.schemas, 'schema')}. Amber = only part of them; point at an access to see where it comes from.` }),
+      rows.length ? el('div', { class: 'table-wrap' }, el('table', { class: 't' },
+        el('thead', null, el('tr', null, [ADM.ovGroups ? 'Group' : 'User', ADM.ovGroups ? 'Members' : 'Groups', 'Access in ' + d.database, ADM.ovGroups ? 'Inside groups' : 'Can log in'].map((h) => el('th', { text: h })))),
+        el('tbody', null, rows.map((r) => {
+          const ch = chain(r);
+          return el('tr', null,
+            el('td', null, el('div', { class: 'person' }, admAvatar(r, 'sm'), el('span', { class: 'nm', text: r.name }))),
+            el('td', null, ADM.ovGroups
+              ? (r.members.length ? el('div', { class: 'row', style: 'gap: 4px; flex-wrap: wrap' }, r.members.map((m) => el('span', { class: 'badge', text: m }))) : el('span', { class: 'subtle', text: '—' }))
+              : (r.groups.length ? el('div', null, el('div', { class: 'row', style: 'gap: 4px; flex-wrap: wrap' }, r.groups.map((g) => el('span', { class: 'badge ok', text: g }))),
+                ch.length > r.groups.length ? el('div', { class: 'subtle', style: 'font-size: 11.5px; margin-top: 3px', text: '→ ' + ch.filter((g) => !r.groups.includes(g)).join(' → ') }) : null)
+                : el('span', { class: 'subtle', text: '—' }))),
+            el('td', { style: 'max-width: 560px' }, el('div', { class: 'acc', style: 'display: flex; gap: 4px; flex-wrap: wrap' }, chips(r))),
+            el('td', null, ADM.ovGroups
+              ? (r.groups.length ? el('div', { class: 'row', style: 'gap: 4px; flex-wrap: wrap' }, r.groups.map((g) => el('span', { class: 'badge ok', text: g }))) : el('span', { class: 'subtle', text: '—' }))
+              : expired(r) ? el('span', { class: 'badge danger', text: 'password expired' }) : el('span', { class: 'badge ok', text: 'yes' })));
+        }))))
+        : el('div', { class: 'empty' }, el('h3', { text: ADM.ovFilter ? 'Nothing matches' : ADM.ovGroups ? 'No groups yet' : 'No users yet' }))));
+}
+
+/* ---------------------------------------------------------------- table by table (the 0.14 editor, from a group) */
+
+async function admAdvanced(box, token) {
+  const inner = el('div');
+  clear(box, el('div', { style: 'margin-bottom: 12px' },
+    el('button', { class: 'btn sm', type: 'button', onclick: async () => { if (await admLeaveAccess()) { ADM.grp = null; ADM.go('groups'); } } }, '← Back to Groups & access'),
+    el('span', { class: 'subtle', style: 'margin-left: 10px; font-size: 12.5px', text: 'Table by table: give one table a different level than the rest of its schema.' })), inner);
+  await admAccess(inner, token);
 }

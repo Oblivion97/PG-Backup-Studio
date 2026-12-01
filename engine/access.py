@@ -394,3 +394,371 @@ def apply_access(server: dict, dbname: str, role: str, changes) -> dict:
 
 
 __all__ = ["read_access", "preview_access", "apply_access", "build_access", "TABLE_PRIVS", "DB_PRIVS"]
+
+
+# ================================================================ group access by kind (decision 016)
+#
+# The Groups & access tab shows one multi-select of "kinds" of access for a group in one database, over one schema or
+# all of them. Each kind is all / some / none of the objects in scope, as granted to the group directly. The UI sends
+# only what it adds and removes; the server turns that into GRANT / REVOKE / ALTER … OWNER / ALTER DEFAULT PRIVILEGES.
+
+KIND_TABLE = {"t_select": ("SELECT",), "t_insert": ("INSERT",), "t_update": ("UPDATE",), "t_delete": ("DELETE",),
+              "t_truncate": ("TRUNCATE",), "t_refs": ("REFERENCES", "TRIGGER")}
+KIND_DB = {"db_connect": "CONNECT", "db_temp": "TEMPORARY", "db_create": "CREATE"}
+KIND_SERVER = {"srv_stats": "pg_read_all_stats", "srv_monitor": "pg_monitor", "srv_signal": "pg_signal_backend"}
+KINDS = (*KIND_DB, *KIND_TABLE, "seq_use", "fn_exec", "schema_create", "own_all", *KIND_SERVER)
+_SEQ_PRIVS = ("USAGE", "SELECT", "UPDATE")
+_INSIDE = ("t_select", "t_insert", "t_update", "t_delete", "t_truncate", "t_refs", "seq_use", "fn_exec", "schema_create")
+_REL_KEYWORD = {"r": "TABLE", "p": "TABLE", "v": "VIEW", "m": "MATERIALIZED VIEW", "f": "FOREIGN TABLE", "S": "SEQUENCE"}
+
+_G_SCHEMAS = f"""
+SELECT n.oid, n.nspname AS name, pg_catalog.pg_get_userbyid(n.nspowner) AS owner, n.nspowner = %(rid)s AS owned,
+       COALESCE((SELECT array_agg(a.privilege_type::text) FROM pg_catalog.aclexplode(COALESCE(n.nspacl,
+                 pg_catalog.acldefault('n', n.nspowner))) a WHERE a.grantee = %(rid)s), '{{}}') AS direct,
+       pg_catalog.has_schema_privilege(%(rid)s, n.oid, 'USAGE') AS eff_usage
+FROM pg_catalog.pg_namespace n
+WHERE {_SCHEMA_FILTER} AND (%(schema)s::text IS NULL OR n.nspname = %(schema)s)
+ORDER BY n.nspname
+"""
+
+_G_RELS = """
+SELECT n.nspname AS schema, c.relname AS name, c.relkind::text AS kind, c.relowner = %(rid)s AS owned,
+       EXISTS (SELECT 1 FROM pg_catalog.pg_depend d WHERE d.classid = 'pg_catalog.pg_class'::regclass AND d.objid = c.oid
+               AND d.deptype IN ('a', 'i')) AS linked,
+       COALESCE((SELECT array_agg(a.privilege_type::text) FROM pg_catalog.aclexplode(COALESCE(c.relacl,
+                 pg_catalog.acldefault(CASE WHEN c.relkind = 'S' THEN 's' ELSE 'r' END::"char", c.relowner))) a
+                 WHERE a.grantee = %(rid)s), '{}') AS direct
+FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S') AND n.oid = ANY(%(nsp)s)
+  AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_depend e WHERE e.classid = 'pg_catalog.pg_class'::regclass
+                  AND e.objid = c.oid AND e.deptype = 'e')
+ORDER BY n.nspname, c.relname
+"""
+
+_G_ROUTINES = """
+SELECT n.nspname AS schema, p.oid::regprocedure::text AS sig, p.proowner = %(rid)s AS owned,
+       EXISTS (SELECT 1 FROM pg_catalog.aclexplode(COALESCE(p.proacl, pg_catalog.acldefault('f', p.proowner))) a
+               WHERE a.grantee = %(rid)s AND a.privilege_type = 'EXECUTE') AS can_exec
+FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+WHERE p.prokind IN ('f', 'p') AND n.oid = ANY(%(nsp)s)
+  AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_depend e WHERE e.classid = 'pg_catalog.pg_proc'::regclass
+                  AND e.objid = p.oid AND e.deptype = 'e')
+ORDER BY 1, 2
+"""
+
+_G_DEFAULTS = """
+SELECT pg_catalog.pg_get_userbyid(da.defaclrole) AS creator, n.nspname AS schema, da.defaclobjtype::text AS objtype,
+       array_agg(a.privilege_type::text) AS privs
+FROM pg_catalog.pg_default_acl da JOIN pg_catalog.pg_namespace n ON n.oid = da.defaclnamespace,
+     pg_catalog.aclexplode(da.defaclacl) a
+WHERE n.oid = ANY(%(nsp)s) AND a.grantee = %(rid)s AND da.defaclobjtype IN ('r', 'S', 'f')
+GROUP BY 1, 2, 3
+"""
+
+_G_MISC = """
+SELECT pg_catalog.current_database() AS database, current_user AS login,
+       pg_catalog.pg_get_userbyid(d.datdba) AS db_owner, d.datdba = %(rid)s AS db_owned,
+       COALESCE((SELECT array_agg(a.privilege_type::text) FROM pg_catalog.aclexplode(COALESCE(d.datacl,
+                 pg_catalog.acldefault('d', d.datdba))) a WHERE a.grantee = %(rid)s), '{}') AS db_direct,
+       pg_catalog.has_database_privilege(%(rid)s, d.oid, 'CONNECT') AS eff_connect,
+       COALESCE((SELECT array_agg(b.rolname::text) FROM pg_catalog.pg_auth_members m JOIN pg_catalog.pg_roles b ON b.oid = m.roleid
+                 WHERE m.member = %(rid)s AND b.rolname IN ('pg_read_all_stats', 'pg_monitor', 'pg_signal_backend')), '{}') AS server_roles
+FROM pg_catalog.pg_database d WHERE d.datname = pg_catalog.current_database()
+"""
+
+
+def _group_state(conn: psycopg.Connection, role: str, schema: str | None) -> dict:
+    role = check_name(role, "role name")
+    if schema is not None:
+        schema = check_name(schema, "schema name")
+    with conn.cursor(row_factory=dict_row) as cur:
+        r = cur.execute(_ROLE_SQL, (role,)).fetchone()
+        if r is None:
+            raise DbActionError(f"Role {role} does not exist.", "not_found")
+        rid = r.pop("oid")
+        schemas = cur.execute(_G_SCHEMAS, {"rid": rid, "schema": schema}).fetchall()
+        if schema is not None and not schemas:
+            raise DbActionError(f"Schema {schema} does not exist in this database.", "not_found")
+        p = {"rid": rid, "nsp": [s["oid"] for s in schemas]}
+        rels = cur.execute(_G_RELS, p).fetchall()
+        routines = cur.execute(_G_ROUTINES, p).fetchall()
+        defaults = cur.execute(_G_DEFAULTS, p).fetchall()
+        misc = cur.execute(_G_MISC, {"rid": rid}).fetchone()
+    for s in schemas:
+        s.pop("oid")
+    creators = list(dict.fromkeys([misc["login"], *(s["owner"] for s in schemas)]))
+    creators = [c for c in creators if c != role]
+    return {"role": r, "schema": schema, "schemas": schemas, "tables": [x for x in rels if x["kind"] != "S"],
+            "sequences": [x for x in rels if x["kind"] == "S"], "routines": routines, "defaults": defaults,
+            "misc": misc, "creators": creators}
+
+
+def _kind_status(st: dict) -> dict:
+    tables = [t for t in st["tables"] if not t["owned"]]
+    seqs = [s for s in st["sequences"] if not s["owned"]]
+    fns = [f for f in st["routines"] if not f["owned"]]
+    schemas = [s for s in st["schemas"] if not s["owned"]]
+    misc = st["misc"]
+    out = {}
+
+    def put(kind, have, total, owner=False):
+        state = "owner" if owner else "na" if total == 0 else "all" if have == total else "none" if have == 0 else "some"
+        out[kind] = {"state": state, "have": have, "total": total}
+
+    for k, privs in KIND_TABLE.items():
+        put(k, sum(all(p in t["direct"] for p in privs) for t in tables), len(tables), owner=bool(st["tables"]) and not tables)
+    put("seq_use", sum("USAGE" in s["direct"] for s in seqs), len(seqs), owner=bool(st["sequences"]) and not seqs)
+    put("fn_exec", sum(f["can_exec"] for f in fns), len(fns), owner=bool(st["routines"]) and not fns)
+    put("schema_create", sum("CREATE" in s["direct"] for s in schemas), len(schemas), owner=bool(st["schemas"]) and not schemas)
+    own = [*st["tables"], *[s for s in st["sequences"] if not s["linked"]], *st["routines"]]
+    put("own_all", sum(o["owned"] for o in own), len(own))
+    for k, priv in KIND_DB.items():
+        put(k, int(priv in misc["db_direct"]), 1, owner=misc["db_owned"])
+    for k, name in KIND_SERVER.items():
+        put(k, int(name in misc["server_roles"]), 1)
+    return out
+
+
+def read_group_access(server: dict, dbname: str, role: str, schema: str | None = None) -> dict:
+    """Each kind of access of `role` in `dbname` (one schema or all): all / some / none, granted directly."""
+    conn = _open(server, dbname)
+    try:
+        caps = admin._caps(conn)
+        st = _group_state(conn, role, schema)
+    except EngineError:
+        raise
+    except psycopg.Error as e:
+        raise EngineError(f"Could not read the access rights: {_primary(e)}") from e
+    finally:
+        conn.close()
+    return {"role": st["role"], "database": st["misc"]["database"], "schema": schema,
+            "schemas": [s["name"] for s in st["schemas"]], "kinds": _kind_status(st), "future": bool(st["defaults"]),
+            "creators": st["creators"], "counts": {"tables": len(st["tables"]), "sequences": len(st["sequences"]),
+                                                   "routines": len(st["routines"])},
+            "capabilities": caps}
+
+
+def _kinds(value, what) -> list[str]:
+    if value is None:
+        return []
+    if not isinstance(value, list) or not all(isinstance(k, str) for k in value):
+        raise DbActionError(f"'{what}' must be a list of access kinds.")
+    bad = [k for k in value if k not in KINDS]
+    if bad:
+        raise DbActionError(f"Unknown access kind {bad[0]!r}.")
+    return list(dict.fromkeys(value))
+
+
+def build_group_access(st: dict, add, remove, future) -> list[sql.Composable]:
+    """Statements for adding / removing kinds of access (see `KINDS`) and for access to objects created later."""
+    add, remove = _kinds(add, "add"), _kinds(remove, "remove")
+    if set(add) & set(remove):
+        raise DbActionError("The same access cannot be added and removed at once.")
+    if future is not None and not isinstance(future, bool):
+        raise DbActionError("'future' must be true or false.")
+    status = _kind_status(st)
+    role = sql.Identifier(st["role"]["name"])
+    misc = st["misc"]
+    db = sql.Identifier(misc["database"])
+    after = ({k for k, v in status.items() if v["state"] in ("all", "some")} - set(remove)) | set(add)
+    by_schema = {s["name"]: s for s in st["schemas"]}
+    tables_in = {name: [t for t in st["tables"] if t["schema"] == name] for name in by_schema}
+    seqs_in = {name: [q for q in st["sequences"] if q["schema"] == name] for name in by_schema}
+    fns_in = {name: [f for f in st["routines"] if f["schema"] == name] for name in by_schema}
+
+    out_db, out_usage, out_create, out_owner, out_tables, out_seq, out_fn, out_future, out_srv = ([] for _ in range(9))
+
+    for k, priv in KIND_DB.items():
+        if misc["db_owned"]:
+            continue
+        has = priv in misc["db_direct"]
+        if k in add and not has:
+            out_db.append(sql.SQL("GRANT {} ON DATABASE {} TO {}").format(sql.SQL(priv), db, role))
+        elif k in remove and has:
+            out_db.append(sql.SQL("REVOKE {} ON DATABASE {} FROM {}").format(sql.SQL(priv), db, role))
+    inside_added = any(k in add for k in (*_INSIDE, "own_all"))
+    if inside_added and not misc["eff_connect"] and "db_connect" not in add and "db_connect" not in remove:
+        out_db.append(sql.SQL("GRANT CONNECT ON DATABASE {} TO {}").format(db, role))
+
+    for k, name in KIND_SERVER.items():
+        has = name in misc["server_roles"]
+        if k in add and not has:
+            out_srv.append(sql.SQL("GRANT {} TO {}").format(sql.Identifier(name), role))
+        elif k in remove and has:
+            out_srv.append(sql.SQL("REVOKE {} FROM {}").format(sql.Identifier(name), role))
+
+    def ref(obj) -> sql.Composable:
+        return sql.SQL("{}.{}").format(sql.Identifier(obj["schema"]), sql.Identifier(obj["name"]))
+
+    for name, s in by_schema.items():
+        sid = sql.Identifier(name)
+        tabs, seqs, fns = tables_in[name], seqs_in[name], fns_in[name]
+        # tables
+        grant = _order({p for k in add if k in KIND_TABLE for p in KIND_TABLE[k]})
+        revoke = _order({p for k in remove if k in KIND_TABLE for p in KIND_TABLE[k]})
+        if tabs and grant:
+            out_tables.append(sql.SQL("GRANT {} ON ALL TABLES IN SCHEMA {} TO {}").format(_plist(grant), sid, role))
+        if tabs and revoke:
+            if any(t["owned"] for t in tabs):   # never take an owner's own rights away
+                for t in tabs:
+                    held = _order(set(revoke) & set(t["direct"]))
+                    if not t["owned"] and held:
+                        out_tables.append(sql.SQL("REVOKE {} ON TABLE {} FROM {}").format(_plist(held), ref(t), role))
+            else:
+                out_tables.append(sql.SQL("REVOKE {} ON ALL TABLES IN SCHEMA {} FROM {}").format(_plist(revoke), sid, role))
+        # sequences
+        if seqs and "seq_use" in add:
+            out_seq.append(sql.SQL("GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA {} TO {}").format(sid, role))
+        if seqs and "seq_use" in remove:
+            if any(q["owned"] for q in seqs):
+                for q in seqs:
+                    if not q["owned"] and q["direct"]:
+                        out_seq.append(sql.SQL("REVOKE ALL ON SEQUENCE {} FROM {}").format(ref(q), role))
+            else:
+                out_seq.append(sql.SQL("REVOKE ALL ON ALL SEQUENCES IN SCHEMA {} FROM {}").format(sid, role))
+        # functions
+        if fns and "fn_exec" in add:
+            out_fn.append(sql.SQL("GRANT EXECUTE ON ALL ROUTINES IN SCHEMA {} TO {}").format(sid, role))
+        if fns and "fn_exec" in remove:
+            if any(f["owned"] for f in fns):
+                for f in fns:
+                    if not f["owned"] and f["can_exec"]:
+                        out_fn.append(sql.SQL("REVOKE EXECUTE ON ROUTINE {} FROM {}").format(sql.SQL(f["sig"]), role))
+            else:
+                out_fn.append(sql.SQL("REVOKE EXECUTE ON ALL ROUTINES IN SCHEMA {} FROM {}").format(sid, role))
+        # the schema itself
+        if not s["owned"]:
+            if "schema_create" in add and "CREATE" not in s["direct"]:
+                out_create.append(sql.SQL("GRANT CREATE ON SCHEMA {} TO {}").format(sid, role))
+            elif "schema_create" in remove and "CREATE" in s["direct"]:
+                out_create.append(sql.SQL("REVOKE CREATE ON SCHEMA {} FROM {}").format(sid, role))
+            needs = bool(after & set(_INSIDE))
+            if needs and not s["eff_usage"]:
+                out_usage.append(sql.SQL("GRANT USAGE ON SCHEMA {} TO {}").format(sid, role))
+            elif not needs and "USAGE" in s["direct"] and any(k in remove for k in _INSIDE):
+                out_usage.append(sql.SQL("REVOKE USAGE ON SCHEMA {} FROM {}").format(sid, role))
+        # ownership: everything in the schema to the role, or back to the schema's owner
+        if "own_all" in add or "own_all" in remove:
+            giving = "own_all" in add
+            target = role if giving else sql.Identifier(s["owner"] if s["owner"] != st["role"]["name"] else misc["login"])
+            objs = [*tabs, *[q for q in seqs if not q["linked"]]]
+            for o in objs:
+                if o["owned"] != giving:
+                    out_owner.append(sql.SQL("ALTER {} {} OWNER TO {}").format(sql.SQL(_REL_KEYWORD[o["kind"]]), ref(o), target))
+            for f in fns:
+                if f["owned"] != giving:
+                    out_owner.append(sql.SQL("ALTER ROUTINE {} OWNER TO {}").format(sql.SQL(f["sig"]), target))
+
+    # objects created later: ALTER DEFAULT PRIVILEGES for each creator in each schema, diffed
+    want_future = bool(st["defaults"]) if future is None else future
+    have = {(d["creator"], d["schema"], d["objtype"]): set(d["privs"]) for d in st["defaults"]}
+    want_by_type = {"r": set(_order({p for k in after if k in KIND_TABLE for p in KIND_TABLE[k]})) if want_future else set(),
+                    "S": set(_SEQ_PRIVS) if want_future and "seq_use" in after else set(),
+                    "f": {"EXECUTE"} if want_future and "fn_exec" in after else set()}
+    word = {"r": "TABLES", "S": "SEQUENCES", "f": "FUNCTIONS"}
+    order = {"r": TABLE_PRIVS, "S": _SEQ_PRIVS, "f": ("EXECUTE",)}
+    keys = {(c, n) for c in st["creators"] for n in by_schema} | {(c, n) for c, n, _ in have}
+    for creator, name in sorted(keys):
+        head = sql.SQL("ALTER DEFAULT PRIVILEGES FOR ROLE {} IN SCHEMA {} ").format(sql.Identifier(creator), sql.Identifier(name))
+        for t in ("r", "S", "f"):
+            cur = have.get((creator, name, t), set())
+            want = want_by_type[t] if creator in st["creators"] else set()
+            if cur - want:
+                out_future.append(head + sql.SQL("REVOKE {} ON {} FROM {}").format(_plist(_order(cur - want, order[t])), sql.SQL(word[t]), role))
+            if want - cur:
+                out_future.append(head + sql.SQL("GRANT {} ON {} TO {}").format(_plist(_order(want - cur, order[t])), sql.SQL(word[t]), role))
+
+    return out_db + out_usage + out_create + out_owner + out_tables + out_seq + out_fn + out_future + out_srv
+
+
+def _group_run(server, dbname, role, schema, add, remove, future, *, apply: bool):
+    conn = _open(server, dbname)
+    try:
+        stmts = build_group_access(_group_state(conn, role, schema), add, remove, future)
+        if apply and stmts:
+            admin._run(conn, stmts, f"change the access of {role} in {dbname}")
+        return [s.as_string(conn) + ";" for s in stmts]
+    except EngineError:
+        raise
+    except psycopg.Error as e:
+        raise EngineError(f"Could not change the access: {_primary(e)}") from e
+    finally:
+        conn.close()
+
+
+def preview_group_access(server: dict, dbname: str, role: str, schema, add, remove, future) -> list[str]:
+    return _group_run(server, dbname, role, schema, add, remove, future, apply=False)
+
+
+def apply_group_access(server: dict, dbname: str, role: str, schema, add, remove, future) -> dict:
+    done = _group_run(server, dbname, role, schema, add, remove, future, apply=True)
+    log.info("changed access of %s in %s on %s:%s (%d statements)", role, dbname, server.get("host"), server.get("port"), len(done))
+    return {"role": role, "database": dbname, "statements": len(done)}
+
+
+# ================================================================ overview (decision 016)
+
+_OVERVIEW_SQL = f"""
+WITH nsp AS (SELECT n.oid FROM pg_catalog.pg_namespace n WHERE {_SCHEMA_FILTER}),
+     rel AS (SELECT c.oid, c.relowner FROM pg_catalog.pg_class c WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f')
+               AND c.relnamespace IN (SELECT oid FROM nsp)),
+     seq AS (SELECT c.oid FROM pg_catalog.pg_class c WHERE c.relkind = 'S' AND c.relnamespace IN (SELECT oid FROM nsp)),
+     fn AS (SELECT p.oid FROM pg_catalog.pg_proc p WHERE p.prokind IN ('f', 'p') AND p.pronamespace IN (SELECT oid FROM nsp)
+              AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_depend e WHERE e.classid = 'pg_catalog.pg_proc'::regclass
+                              AND e.objid = p.oid AND e.deptype = 'e'))
+SELECT r.rolname AS name, r.rolcanlogin AS login, r.rolsuper AS superuser, CASE WHEN pg_catalog.isfinite(r.rolvaliduntil) THEN r.rolvaliduntil END AS valid_until,
+       pg_catalog.has_database_privilege(r.oid, pg_catalog.current_database(), 'CONNECT') AS db_connect,
+       pg_catalog.has_database_privilege(r.oid, pg_catalog.current_database(), 'TEMPORARY') AS db_temp,
+       pg_catalog.has_database_privilege(r.oid, pg_catalog.current_database(), 'CREATE') AS db_create,
+       (SELECT count(*) FROM rel WHERE pg_catalog.has_table_privilege(r.oid, rel.oid, 'SELECT'))::int AS t_select,
+       (SELECT count(*) FROM rel WHERE pg_catalog.has_table_privilege(r.oid, rel.oid, 'INSERT'))::int AS t_insert,
+       (SELECT count(*) FROM rel WHERE pg_catalog.has_table_privilege(r.oid, rel.oid, 'UPDATE'))::int AS t_update,
+       (SELECT count(*) FROM rel WHERE pg_catalog.has_table_privilege(r.oid, rel.oid, 'DELETE'))::int AS t_delete,
+       (SELECT count(*) FROM rel WHERE pg_catalog.has_table_privilege(r.oid, rel.oid, 'TRUNCATE'))::int AS t_truncate,
+       (SELECT count(*) FROM rel WHERE pg_catalog.has_table_privilege(r.oid, rel.oid, 'REFERENCES')
+                                   AND pg_catalog.has_table_privilege(r.oid, rel.oid, 'TRIGGER'))::int AS t_refs,
+       (SELECT count(*) FROM seq WHERE pg_catalog.has_sequence_privilege(r.oid, seq.oid, 'USAGE'))::int AS seq_use,
+       (SELECT count(*) FROM fn WHERE pg_catalog.has_function_privilege(r.oid, fn.oid, 'EXECUTE'))::int AS fn_exec,
+       (SELECT count(*) FROM nsp WHERE pg_catalog.has_schema_privilege(r.oid, nsp.oid, 'CREATE'))::int AS schema_create,
+       (SELECT count(*) FROM rel WHERE pg_catalog.pg_has_role(r.oid, rel.relowner, 'USAGE'))::int AS own_all,
+       pg_catalog.pg_has_role(r.oid, 'pg_read_all_stats', 'USAGE') AS srv_stats,
+       pg_catalog.pg_has_role(r.oid, 'pg_monitor', 'USAGE') AS srv_monitor,
+       pg_catalog.pg_has_role(r.oid, 'pg_signal_backend', 'USAGE') AS srv_signal,
+       COALESCE((SELECT json_agg(b.rolname ORDER BY b.rolname) FROM pg_catalog.pg_auth_members m
+                 JOIN pg_catalog.pg_roles b ON b.oid = m.roleid WHERE m.member = r.oid AND b.rolname !~ '^pg_'), '[]') AS groups,
+       COALESCE((SELECT json_agg(u.rolname ORDER BY u.rolname) FROM pg_catalog.pg_auth_members m
+                 JOIN pg_catalog.pg_roles u ON u.oid = m.member WHERE m.roleid = r.oid), '[]') AS members
+FROM pg_catalog.pg_roles r
+WHERE r.rolname !~ '^pg_'
+ORDER BY r.rolcanlogin DESC, r.rolname
+"""
+
+_OVERVIEW_TOTALS = f"""
+WITH nsp AS (SELECT n.oid FROM pg_catalog.pg_namespace n WHERE {_SCHEMA_FILTER})
+SELECT (SELECT count(*) FROM pg_catalog.pg_class c WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f') AND c.relnamespace IN (SELECT oid FROM nsp))::int AS tables,
+       (SELECT count(*) FROM pg_catalog.pg_class c WHERE c.relkind = 'S' AND c.relnamespace IN (SELECT oid FROM nsp))::int AS sequences,
+       (SELECT count(*) FROM pg_catalog.pg_proc p WHERE p.prokind IN ('f', 'p') AND p.pronamespace IN (SELECT oid FROM nsp)
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_depend e WHERE e.classid = 'pg_catalog.pg_proc'::regclass
+                          AND e.objid = p.oid AND e.deptype = 'e'))::int AS routines,
+       (SELECT count(*) FROM nsp)::int AS schemas
+"""
+
+
+def overview(server: dict, dbname: str) -> dict:
+    """Every role's effective access in `dbname` (through groups, PUBLIC and ownership) with its groups and members."""
+    conn = _open(server, dbname)
+    try:
+        with conn.cursor(row_factory=dict_row) as cur:
+            totals = cur.execute(_OVERVIEW_TOTALS).fetchone()
+            roles = cur.execute(_OVERVIEW_SQL).fetchall()
+    except psycopg.Error as e:
+        raise EngineError(f"Could not read the overview: {_primary(e)}") from e
+    finally:
+        conn.close()
+    for r in roles:
+        vu = r["valid_until"]
+        r["valid_until"] = None if vu is None or vu.year >= 9999 else vu.isoformat()
+    return {"database": dbname, "totals": totals, "roles": roles}
+
+
+__all__ += ["read_group_access", "preview_group_access", "apply_group_access", "build_group_access", "overview", "KINDS"]
