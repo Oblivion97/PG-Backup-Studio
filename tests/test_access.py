@@ -406,3 +406,11 @@ def test_new_api_routes(pg_admin, acc_db, tmp_path):
     m = {"add": [{"group": OWNER, "member": USER}], "remove": []}
     assert c.post(base + "/memberships/preview", json=m, headers=H).get_json()["sql"] == [f'GRANT "{OWNER}" TO "{USER}";']
     assert c.post(base + "/memberships", json=m, headers=H).get_json()["statements"] == 1
+
+
+def test_overview_sequence_check_cannot_hit_other_relations():
+    """has_sequence_privilege() raises "... is not a sequence" if the planner runs it on an index or table
+    before the relkind filter (seen on a real server). The overview must guard it and fence its CTEs."""
+    sql = access._OVERVIEW_SQL
+    assert "CASE WHEN seq.relkind = 'S' THEN pg_catalog.has_sequence_privilege" in sql
+    assert sql.count("OFFSET 0") >= 3
