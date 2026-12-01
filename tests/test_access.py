@@ -245,3 +245,164 @@ def test_access_api_routes(pg_admin, acc_db, tmp_path):
     assert c.post(base, json=body, headers=H).get_json()["statements"] >= 1
     assert c.post(base, json={"db": DB, "role": OWNER, "changes": [{"kind": "bad"}]}, headers=H).status_code == 400
     assert c.get(f"{base}?db={DB}&role={PREFIX}nobody", headers=H).status_code == 404
+
+
+# ================================================================ decision 016: access by kind, memberships, overview
+
+def gstate(**over):
+    st = {
+        "role": {"name": "g", "login": False, "superuser": False, "member_of": []}, "schema": None,
+        "schemas": [{"name": "public", "owner": "postgres", "owned": False, "direct": [], "eff_usage": True},
+                    {"name": "s2", "owner": "postgres", "owned": False, "direct": [], "eff_usage": False}],
+        "tables": [{"schema": "public", "name": "a", "kind": "r", "owned": False, "linked": False, "direct": ["SELECT"]},
+                   {"schema": "public", "name": "b", "kind": "v", "owned": False, "linked": False, "direct": []},
+                   {"schema": "s2", "name": "c", "kind": "r", "owned": False, "linked": False, "direct": []}],
+        "sequences": [{"schema": "public", "name": "a_id_seq", "kind": "S", "owned": False, "linked": True, "direct": []},
+                      {"schema": "s2", "name": "free_seq", "kind": "S", "owned": False, "linked": False, "direct": []}],
+        "routines": [{"schema": "public", "sig": "public.f(integer)", "owned": False, "can_exec": False}],
+        "defaults": [],
+        "misc": {"database": "d", "login": "postgres", "db_owner": "postgres", "db_owned": False, "db_direct": [],
+                 "eff_connect": False, "server_roles": []},
+        "creators": ["postgres"],
+    }
+    st.update(over)
+    return st
+
+
+def test_kind_status_counts_all_some_none():
+    k = access._kind_status(gstate())
+    assert k["t_select"] == {"state": "some", "have": 1, "total": 3}
+    assert k["t_insert"]["state"] == "none" and k["fn_exec"]["total"] == 1
+    assert k["own_all"]["total"] == 5            # 3 tables + 1 standalone sequence + 1 function (serial sequence follows its table)
+    assert k["db_connect"]["state"] == "none" and k["srv_stats"]["state"] == "none"
+
+
+def test_group_read_write_with_prerequisites_and_future():
+    sql = as_text(access.build_group_access(gstate(), ["t_select", "t_insert", "seq_use", "fn_exec"], [], True))
+    assert sql[0] == 'GRANT CONNECT ON DATABASE "d" TO "g"'                       # added because it could not connect
+    assert 'GRANT USAGE ON SCHEMA "s2" TO "g"' in sql and not any('USAGE ON SCHEMA "public"' in s for s in sql)
+    assert 'GRANT SELECT, INSERT ON ALL TABLES IN SCHEMA "public" TO "g"' in sql
+    assert 'GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA "s2" TO "g"' in sql
+    assert 'GRANT EXECUTE ON ALL ROUTINES IN SCHEMA "public" TO "g"' in sql
+    assert 'ALTER DEFAULT PRIVILEGES FOR ROLE "postgres" IN SCHEMA "public" GRANT SELECT, INSERT ON TABLES TO "g"' in sql
+    assert 'ALTER DEFAULT PRIVILEGES FOR ROLE "postgres" IN SCHEMA "s2" GRANT USAGE, SELECT, UPDATE ON SEQUENCES TO "g"' in sql
+    assert any("GRANT EXECUTE ON FUNCTIONS" in s for s in sql)
+
+
+def test_group_remove_cleans_up_usage_and_defaults():
+    st = gstate()
+    st["schemas"][1]["direct"] = ["USAGE"]
+    st["defaults"] = [{"creator": "postgres", "schema": "s2", "objtype": "r", "privs": ["SELECT"]}]
+    sql = as_text(access.build_group_access(st, [], ["t_select"], None))
+    assert 'REVOKE SELECT ON ALL TABLES IN SCHEMA "public" FROM "g"' in sql
+    assert 'REVOKE USAGE ON SCHEMA "s2" FROM "g"' in sql
+    assert 'ALTER DEFAULT PRIVILEGES FOR ROLE "postgres" IN SCHEMA "s2" REVOKE SELECT ON TABLES FROM "g"' in sql
+
+
+def test_group_ownership_both_ways_and_server_roles():
+    sql = as_text(access.build_group_access(gstate(), ["own_all", "srv_stats", "srv_signal"], [], False))
+    assert 'ALTER TABLE "public"."a" OWNER TO "g"' in sql and 'ALTER VIEW "public"."b" OWNER TO "g"' in sql
+    assert 'ALTER SEQUENCE "s2"."free_seq" OWNER TO "g"' in sql
+    assert not any("a_id_seq" in s for s in sql)                                   # moves with its table
+    assert 'ALTER ROUTINE public.f(integer) OWNER TO "g"' in sql
+    assert sql[-2:] == ['GRANT "pg_read_all_stats" TO "g"', 'GRANT "pg_signal_backend" TO "g"']
+    st = gstate()
+    for t in st["tables"]:
+        t["owned"] = True
+    sql = as_text(access.build_group_access(st, [], ["own_all"], False))
+    assert 'ALTER TABLE "public"."a" OWNER TO "postgres"' in sql                   # back to the schema owner
+
+
+def test_group_never_revokes_from_owned_tables():
+    st = gstate()
+    st["tables"][0]["owned"] = True
+    st["tables"][1]["direct"] = ["SELECT"]
+    sql = as_text(access.build_group_access(st, [], ["t_select"], False))
+    assert 'REVOKE SELECT ON TABLE "public"."b" FROM "g"' in sql
+    assert not any("ALL TABLES IN SCHEMA \"public\"" in s for s in sql) and not any('"public"."a"' in s for s in sql)
+
+
+@pytest.mark.parametrize("add, remove, future, msg", [
+    (["nope"], [], None, "Unknown access kind"), (["t_select"], ["t_select"], None, "added and removed"),
+    ("t_select", [], None, "list"), ([], [], "yes", "true or false")])
+def test_group_access_rejects(add, remove, future, msg):
+    with pytest.raises(DbActionError, match=msg):
+        access.build_group_access(gstate(), add, remove, future)
+
+
+def test_memberships_statements():
+    sql = as_text(admin.build_memberships([{"group": "g", "member": "u"}], [{"group": "g2", "member": "u"}]))
+    assert sql == ['REVOKE "g2" FROM "u"', 'GRANT "g" TO "u"']
+    with pytest.raises(DbActionError, match="itself"):
+        admin.build_memberships([{"group": "g", "member": "g"}], None)
+
+
+def test_group_access_users_and_overview_on_server(pg_admin, acc_db):
+    srv = server()
+    pw = "T-" + secrets.token_urlsafe(18)
+    admin.create_role(srv, {"name": GROUP, "login": False})
+    admin.create_role(srv, {"name": USER, "login": True, "password": pw})
+    admin.apply_memberships(srv, [{"group": GROUP, "member": USER}], [])
+    d = access.read_group_access(srv, DB, GROUP)
+    assert d["kinds"]["t_select"]["state"] == "none" and d["counts"]["tables"] >= 4
+    out = access.apply_group_access(srv, DB, GROUP, None, ["db_connect", "t_select", "t_insert", "seq_use", "fn_exec"], [], True)
+    assert out["statements"] > 0
+    d = access.read_group_access(srv, DB, GROUP)
+    assert all(d["kinds"][k]["state"] == "all" for k in ("t_select", "t_insert", "seq_use", "fn_exec", "db_connect")) and d["future"]
+    assert access.preview_group_access(srv, DB, GROUP, None, ["t_select"], [], None) == []   # nothing left to do
+
+    s = pg_settings()
+    import psycopg
+    with psycopg.connect(host=s["host"], port=s["port"], user=USER, password=pw, dbname=DB, autocommit=True) as c:
+        c.execute("INSERT INTO app.items (name) VALUES ('via group')")
+        assert c.execute("SELECT app.answer()").fetchone()[0] == 42
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            c.execute("DELETE FROM app.items")
+
+    # a table created later by the login is covered by the default privileges
+    c = connect(DB)
+    try:
+        c.execute("CREATE TABLE app.later (x int)")
+    finally:
+        c.close()
+    ov = access.overview(srv, DB)
+    u = next(r for r in ov["roles"] if r["name"] == USER)
+    assert u["groups"] == [GROUP] and u["t_select"] == ov["totals"]["tables"] and u["t_delete"] == 0 and u["db_connect"]
+
+    access.apply_group_access(srv, DB, GROUP, "app", [], ["t_insert"], None)
+    assert access.read_group_access(srv, DB, GROUP, "app")["kinds"]["t_insert"]["state"] == "none"
+    access.apply_group_access(srv, DB, GROUP, None, [], ["t_select", "seq_use", "fn_exec"], False)
+    assert not access.read_group_access(srv, DB, GROUP)["future"]
+
+
+def test_infinite_password_expiry_is_read_as_never(pg_admin, acc_db):
+    srv = server()
+    pg_admin.execute(f"CREATE ROLE \"{USER}\" LOGIN VALID UNTIL 'infinity'")
+    r = next(x for x in admin.list_roles(srv)["roles"] if x["name"] == USER)
+    assert r["valid_until"] is None
+    assert next(x for x in access.overview(srv, DB)["roles"] if x["name"] == USER)["valid_until"] is None
+    admin.alter_role(srv, USER, {"valid_until": None})        # the app itself writes 'infinity' for "never"
+    assert next(x for x in admin.list_roles(srv)["roles"] if x["name"] == USER)["valid_until"] is None
+
+
+def test_new_api_routes(pg_admin, acc_db, tmp_path):
+    from app import create_app
+    from engine.console import ConsoleManager
+    from jobs import JobManager
+    from store import Store
+    st = Store(tmp_path / "data")
+    s = pg_settings()
+    sid = st.save_server({"name": "local", "host": s["host"], "port": s["port"], "user": s["user"],
+                          "password": s["password"], "maintenance_db": "postgres"})["id"]
+    c = create_app(st, JobManager(st), ConsoleManager()).test_client()
+    base = f"/api/servers/{sid}/admin"
+    assert c.get(f"{base}/group-access?db={DB}&role={OWNER}", headers=H).get_json()["kinds"]["t_select"]
+    body = {"db": DB, "role": OWNER, "schema": "app", "add": ["t_select"], "remove": [], "future": None}
+    assert any("GRANT SELECT" in x for x in c.post(base + "/group-access/preview", json=body, headers=H).get_json()["sql"])
+    assert c.post(base + "/group-access", json=body, headers=H).get_json()["statements"] >= 1
+    assert c.get(f"{base}/overview?db={DB}", headers=H).get_json()["totals"]["tables"] >= 4
+    assert c.get(f"{base}/overview", headers=H).status_code == 400
+    admin.create_role(server(), {"name": USER, "login": True})
+    m = {"add": [{"group": OWNER, "member": USER}], "remove": []}
+    assert c.post(base + "/memberships/preview", json=m, headers=H).get_json()["sql"] == [f'GRANT "{OWNER}" TO "{USER}";']
+    assert c.post(base + "/memberships", json=m, headers=H).get_json()["statements"] == 1

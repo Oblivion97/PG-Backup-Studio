@@ -99,6 +99,12 @@ restore-as-is), TCP keepalives so a dropped network fails a job within ~90 s ins
 file dialogs in browser mode (`native_dialogs.py`), including Browse… for Restore → File on this PC. A new default backup folder in Settings now replaces the folder
 each database remembered. Decision 014.
 
+**Added 2026-12-01 (user request, approved after trying it), v0.15.0:** Admin in four simple tabs — Groups & access
+(create a group, pick everything it may do from one multi-select dropdown, Confirm), Users (create, set and change
+passwords), Membership (tick users into groups) and Overview (which user has which groups and what access, CSV);
+Sessions unchanged, the old table-by-table editor stays as "Table by table". Fixed "timestamp too large: infinity"
+when a role's expiry was cleared. Decision 016. Tests: `tests/test_access.py`.
+
 **Added 2026-11-22 (user request), v0.14.0:** simpler Admin tab — Users · Groups · Access · Sessions. Short user and
 group forms (groups and members as chips, the rest under "More options"); Access picks a user or group and a database
 and sets per schema (or per table) No access / Read only / Read & write / Read, write & delete / Full control / Custom

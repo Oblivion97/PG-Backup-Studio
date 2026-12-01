@@ -130,7 +130,7 @@ def signal_sessions(server: dict, pids, action: str) -> dict:
 _ROLES_SQL = """
 SELECT r.oid, r.rolname AS name, r.rolsuper AS superuser, r.rolinherit AS inherit, r.rolcreaterole AS createrole,
        r.rolcreatedb AS createdb, r.rolcanlogin AS login, r.rolreplication AS replication, r.rolbypassrls AS bypassrls,
-       r.rolconnlimit AS connlimit, r.rolvaliduntil AS valid_until, r.rolname ~ '^pg_' AS builtin,
+       r.rolconnlimit AS connlimit, CASE WHEN pg_catalog.isfinite(r.rolvaliduntil) THEN r.rolvaliduntil END AS valid_until, r.rolname ~ '^pg_' AS builtin,
        pg_catalog.shobj_description(r.oid, 'pg_authid') AS comment,
        COALESCE((SELECT json_agg(json_build_object('name', b.rolname, 'admin', m.admin_option) ORDER BY b.rolname)
                  FROM pg_catalog.pg_auth_members m JOIN pg_catalog.pg_roles b ON b.oid = m.roleid
@@ -155,7 +155,7 @@ def list_roles(server: dict) -> dict:
                                         "v16": caps["version_num"] >= 160000}).fetchall()
     for r in rows:
         r.pop("oid")
-        vu = r["valid_until"]
+        vu = r["valid_until"]   # 'infinity' (never expires) is turned into NULL in the query: Python has no such date
         r["valid_until"] = None if vu is None or vu.year >= 9999 else vu.isoformat()
     return {"capabilities": caps, "roles": rows}
 
@@ -389,6 +389,40 @@ def drop_role(server: dict, name: str, *, confirm: str | None) -> dict:
     return {"name": name, "dropped": True}
 
 
+# ---------------------------------------------------------------- memberships in bulk (decision 016)
+
+def build_memberships(add, remove) -> list[sql.Composable]:
+    """GRANT group TO member / REVOKE group FROM member for lists of {"group": …, "member": …}."""
+    stmts: list[sql.Composable] = []
+    for items, verb in ((remove, "REVOKE {} FROM {}"), (add, "GRANT {} TO {}")):
+        if items is None:
+            continue
+        if not isinstance(items, list):
+            raise DbActionError("Membership changes must be lists.")
+        for it in items:
+            if not isinstance(it, dict):
+                raise DbActionError("Each membership change needs a group and a member.")
+            g, m = check_name(it.get("group"), "group name"), check_name(it.get("member"), "member name")
+            if g == m:
+                raise DbActionError(f"{g} cannot be a member of itself.")
+            stmts.append(sql.SQL(verb).format(sql.Identifier(g), sql.Identifier(m)))
+    return stmts
+
+
+def preview_memberships(server: dict, add, remove) -> list[str]:
+    with _maintenance(server, "prepare the SQL") as conn:
+        return [s.as_string(conn) + ";" for s in build_memberships(add, remove)]
+
+
+def apply_memberships(server: dict, add, remove) -> dict:
+    stmts = build_memberships(add, remove)
+    if stmts:
+        with _maintenance(server, "change the memberships") as conn:
+            _run(conn, stmts, "change the memberships")
+    log.info("changed %d memberships on %s:%s", len(stmts), server.get("host"), server.get("port"))
+    return {"statements": len(stmts)}
+
+
 # ---------------------------------------------------------------- SCRAM-SHA-256 (RFC 5802 / 7677, as PostgreSQL)
 
 def _saslprep(password: str) -> str:
@@ -421,4 +455,5 @@ def scram_verifier(password: str, *, salt: bytes | None = None, iterations: int 
 
 
 __all__ = ["capabilities", "list_sessions", "signal_sessions", "list_roles", "create_role", "alter_role", "drop_role",
-           "preview", "build_create", "build_alter", "scram_verifier", "EngineError"]
+           "preview", "build_create", "build_alter", "scram_verifier", "build_memberships", "preview_memberships",
+           "apply_memberships", "EngineError"]

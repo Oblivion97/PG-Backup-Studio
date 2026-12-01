@@ -33,7 +33,7 @@ from store import Store, StoreError
 
 log = logging.getLogger(__name__)
 
-APP_VERSION = "0.14.0"
+APP_VERSION = "0.15.0"
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 WORKSPACE_SCRIPTS = ("console.js", "grid.js", "explorer.js", "backup.js", "servers.js", "admin.js", "transfer.js",
                      "pickers.js", "retry.js")   # served at /ws/<name>, nothing else
@@ -484,6 +484,46 @@ def create_app(store: Store | None = None, manager: JobManager | None = None,
     def admin_access_apply(sid):
         data = body()
         return access.apply_access(server_for(sid), *access_args(data), data.get("changes"))
+
+    # ------------------------------------------------------------ groups & access, membership, overview (decision 016)
+
+    def group_args(data: dict):
+        schema = data.get("schema")
+        if schema is not None and not isinstance(schema, str):
+            raise ApiError("'schema' must be a schema name.")
+        return field(data, "db"), field(data, "role"), schema or None, data.get("add"), data.get("remove"), data.get("future")
+
+    @app.get("/api/servers/<sid>/admin/group-access")
+    def admin_group_access(sid):
+        dbname, role = request.args.get("db"), request.args.get("role")
+        if not dbname or not role:
+            raise ApiError("'db' and 'role' are required.")
+        return access.read_group_access(server_for(sid), dbname, role, request.args.get("schema") or None)
+
+    @app.post("/api/servers/<sid>/admin/group-access/preview")
+    def admin_group_access_preview(sid):
+        return {"sql": access.preview_group_access(server_for(sid), *group_args(body()))}
+
+    @app.post("/api/servers/<sid>/admin/group-access")
+    def admin_group_access_apply(sid):
+        return access.apply_group_access(server_for(sid), *group_args(body()))
+
+    @app.get("/api/servers/<sid>/admin/overview")
+    def admin_overview(sid):
+        dbname = request.args.get("db")
+        if not dbname:
+            raise ApiError("'db' is required.")
+        return access.overview(server_for(sid), dbname)
+
+    @app.post("/api/servers/<sid>/admin/memberships/preview")
+    def admin_memberships_preview(sid):
+        data = body()
+        return {"sql": admin.preview_memberships(server_for(sid), data.get("add"), data.get("remove"))}
+
+    @app.post("/api/servers/<sid>/admin/memberships")
+    def admin_memberships_apply(sid):
+        data = body()
+        return admin.apply_memberships(server_for(sid), data.get("add"), data.get("remove"))
 
     # ------------------------------------------------------------ table transfer (decision 013)
 
