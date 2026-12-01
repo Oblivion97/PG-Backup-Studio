@@ -99,6 +99,9 @@ restore-as-is), TCP keepalives so a dropped network fails a job within ~90 s ins
 file dialogs in browser mode (`native_dialogs.py`), including Browse… for Restore → File on this PC. A new default backup folder in Settings now replaces the folder
 each database remembered. Decision 014.
 
+**Fixed 2026-12-01 (user report), v0.15.1:** Admin → Overview failed with "… is not a sequence" on some servers
+(the planner ran the sequence check on an index); the check is now guarded. Decision 016.
+
 **Added 2026-12-01 (user request, approved after trying it), v0.15.0:** Admin in four simple tabs — Groups & access
 (create a group, pick everything it may do from one multi-select dropdown, Confirm), Users (create, set and change
 passwords), Membership (tick users into groups) and Overview (which user has which groups and what access, CSV);

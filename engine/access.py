@@ -701,11 +701,12 @@ def apply_group_access(server: dict, dbname: str, role: str, schema, add, remove
 _OVERVIEW_SQL = f"""
 WITH nsp AS (SELECT n.oid FROM pg_catalog.pg_namespace n WHERE {_SCHEMA_FILTER}),
      rel AS (SELECT c.oid, c.relowner FROM pg_catalog.pg_class c WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f')
-               AND c.relnamespace IN (SELECT oid FROM nsp)),
-     seq AS (SELECT c.oid FROM pg_catalog.pg_class c WHERE c.relkind = 'S' AND c.relnamespace IN (SELECT oid FROM nsp)),
+               AND c.relnamespace IN (SELECT oid FROM nsp) OFFSET 0),
+     seq AS (SELECT c.oid, c.relkind FROM pg_catalog.pg_class c WHERE c.relkind = 'S' AND c.relnamespace IN (SELECT oid FROM nsp)
+               OFFSET 0),
      fn AS (SELECT p.oid FROM pg_catalog.pg_proc p WHERE p.prokind IN ('f', 'p') AND p.pronamespace IN (SELECT oid FROM nsp)
               AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_depend e WHERE e.classid = 'pg_catalog.pg_proc'::regclass
-                              AND e.objid = p.oid AND e.deptype = 'e'))
+                              AND e.objid = p.oid AND e.deptype = 'e') OFFSET 0)
 SELECT r.rolname AS name, r.rolcanlogin AS login, r.rolsuper AS superuser, CASE WHEN pg_catalog.isfinite(r.rolvaliduntil) THEN r.rolvaliduntil END AS valid_until,
        pg_catalog.has_database_privilege(r.oid, pg_catalog.current_database(), 'CONNECT') AS db_connect,
        pg_catalog.has_database_privilege(r.oid, pg_catalog.current_database(), 'TEMPORARY') AS db_temp,
@@ -717,7 +718,7 @@ SELECT r.rolname AS name, r.rolcanlogin AS login, r.rolsuper AS superuser, CASE 
        (SELECT count(*) FROM rel WHERE pg_catalog.has_table_privilege(r.oid, rel.oid, 'TRUNCATE'))::int AS t_truncate,
        (SELECT count(*) FROM rel WHERE pg_catalog.has_table_privilege(r.oid, rel.oid, 'REFERENCES')
                                    AND pg_catalog.has_table_privilege(r.oid, rel.oid, 'TRIGGER'))::int AS t_refs,
-       (SELECT count(*) FROM seq WHERE pg_catalog.has_sequence_privilege(r.oid, seq.oid, 'USAGE'))::int AS seq_use,
+       (SELECT count(*) FROM seq WHERE CASE WHEN seq.relkind = 'S' THEN pg_catalog.has_sequence_privilege(r.oid, seq.oid, 'USAGE') END)::int AS seq_use,
        (SELECT count(*) FROM fn WHERE pg_catalog.has_function_privilege(r.oid, fn.oid, 'EXECUTE'))::int AS fn_exec,
        (SELECT count(*) FROM nsp WHERE pg_catalog.has_schema_privilege(r.oid, nsp.oid, 'CREATE'))::int AS schema_create,
        (SELECT count(*) FROM rel WHERE pg_catalog.pg_has_role(r.oid, rel.relowner, 'USAGE'))::int AS own_all,
