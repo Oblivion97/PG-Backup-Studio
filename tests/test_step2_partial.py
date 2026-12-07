@@ -490,7 +490,7 @@ def test_to_profile_shape_and_roundtrip():
     assert set(prof) == {"saved_at", "options"}
     assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d", prof["saved_at"])
     assert set(prof["options"]) == {"mode", "schemas", "privileges", "gzip", "out_dir", "lock_timeout_s",
-                                    "speed_limit_mb_s", "tables"}
+                                    "speed_limit_mb_s", "tables", "skip_unreadable"}
     assert prof["options"]["tables"] == [ORDERS, NOTES]  # only non-full tables, exact option keys
     assert prof["options"]["schemas"] == ["app", "sales data"] and prof["options"]["privileges"] is False
     assert json.loads(json.dumps(prof)) == prof  # JSON-serialisable

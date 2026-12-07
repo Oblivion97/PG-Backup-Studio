@@ -33,7 +33,7 @@ from store import Store, StoreError
 
 log = logging.getLogger(__name__)
 
-APP_VERSION = "0.15.1"
+APP_VERSION = "0.16.0"
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 WORKSPACE_SCRIPTS = ("console.js", "grid.js", "explorer.js", "backup.js", "servers.js", "admin.js", "transfer.js",
                      "pickers.js", "retry.js")   # served at /ws/<name>, nothing else
@@ -638,9 +638,12 @@ def create_app(store: Store | None = None, manager: JobManager | None = None,
         mode = data.get("mode") or "full"
         if mode not in ("full", "schema", "data", "functions"):
             raise ApiError("'mode' must be full, schema, data or functions.")
+        skip_unreadable = data.get("skip_unreadable", False)
+        if not isinstance(skip_unreadable, bool):
+            raise ApiError("'skip_unreadable' must be true or false.")
         database_connection(server, name).close()
         return run_precheck(server, name, schemas=schemas, mode=mode, tables=tables,
-                            thresholds=store.get_settings())
+                            thresholds=store.get_settings(), skip_unreadable=skip_unreadable)
 
     @app.get("/api/servers/<sid>/databases/<name>/profile")
     def profile_get(sid, name):
