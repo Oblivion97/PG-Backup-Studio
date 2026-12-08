@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import atexit
 import copy
+import inspect
 import logging
 import os
 import threading
@@ -22,8 +23,9 @@ from datetime import datetime
 
 from engine import backup, db, restore, transfer
 from engine.backup import BackupOptions
+from engine.checkpoint import Checkpoint
 from engine.restore import RestoreOptions
-from engine.util import BackupBlockedError, Cancelled, EngineError, check_cancel
+from engine.util import BackupBlockedError, Cancelled, EngineError, JobControl, check_cancel
 from store import Store, StoreError, new_id
 
 log = logging.getLogger(__name__)
@@ -70,10 +72,22 @@ class Job:
         self.server_ref = {"id": server["id"], "name": server.get("name")}
         self.source = path
         self.retried_from: str | None = None                 # History id of the attempt this job retries
+        self.resumed_from: str | None = None                 # History id of the halted attempt this job resumes
+        self.checkpoint: Checkpoint | None = None            # the checklist (decision 018)
+        self.components_done: int | None = None              # components complete per the checklist
+        self.checkpoint_label: str | None = None             # the last of them
+        self.resume_info: dict | None = None                 # set when a finished job can be resumed
         self.status, self.phase = "running", "starting"
-        self.cancel_event = threading.Event()
+        self.cancel_event = JobControl()                     # cancel + pause (decision 017)
         self.cancel_requested = self.closing = False
         self.lock = threading.Lock()
+        self.paused = False                                  # the worker is waiting at a checkpoint
+        self.paused_since: float | None = None
+        self.paused_total = 0.0                              # seconds spent paused, finished pauses
+        self.paused_after: str | None = None                 # the component finished just before the pause
+        self.last_object: str | None = None                  # backup: the object written last
+        self.cancel_event.on_pause = self._on_pause
+        self.cancel_event.on_resume = self._on_resume
         self.thread: threading.Thread | None = None
         self.started_wall = datetime.now().astimezone()
         self.t0, self.t_work, self.t_end = time.monotonic(), None, None
@@ -97,6 +111,34 @@ class Job:
         self.log_seq += 1
         self.log.append({"seq": self.log_seq, "t": round(time.monotonic() - self.t0, 1), "level": level,
                          "msg": _one_line(msg), "error": error})
+
+    def component(self) -> str | None:
+        """The table or component in progress (or the one just finished, between two), for "pause after …"."""
+        if self.kind == "restore":
+            o = self.cur_object or {}
+            return " ".join(x for x in (o.get("kind"), o.get("name")) if x) or None
+        return self.cur_name or self.last_object
+
+    def _on_pause(self) -> None:
+        with self.lock:
+            self.paused, self.paused_since = True, time.monotonic()
+            self.paused_after = self.component()
+            after = f" after {self.paused_after}" if self.paused_after else ""
+            self.add_log("warning", f"Paused{after}: the job waits here and carries on with the next component "
+                                    f"when resumed")
+
+    def _on_resume(self) -> None:
+        with self.lock:
+            if self.paused_since is not None:
+                self.paused_total += time.monotonic() - self.paused_since
+            self.paused, self.paused_since = False, None
+            if not self.cancel_event.is_set():
+                self.add_log("info", "Resumed")
+
+    def paused_seconds(self) -> float:
+        """Time spent paused so far, the current pause included (under `lock`)."""
+        now = self.t_end if self.t_end is not None else time.monotonic()
+        return self.paused_total + (now - self.paused_since if self.paused_since is not None else 0.0)
 
     def set_phase(self, name: str) -> None:
         if name == self.phase:
@@ -134,8 +176,8 @@ class Job:
         p = min(max(self.fraction(), self._max_pct), 0.999)
         self._max_pct = p
         eta = None
-        if self.status == "running" and self.t_work is not None:
-            t = time.monotonic() - self.t_work
+        if self.status == "running" and self.t_work is not None and not self.paused:
+            t = time.monotonic() - self.t_work - self.paused_seconds()
             if p >= ETA_MIN_PROGRESS and t >= ETA_MIN_SECONDS:
                 eta = round(t * (1 - p) / p)
         return round(p * 100, 1), eta
@@ -164,7 +206,13 @@ class Job:
                             "objects_done": self.objects_done, "rows": self.rows_done,
                             "current": dict(self.cur_object) if self.cur_object else None}
             out = {"id": self.id, "kind": self.kind, "status": self.status, "phase": self.phase,
-                   "cancel_requested": self.cancel_requested, "server": dict(self.server_ref),
+                   "cancel_requested": self.cancel_requested,
+                   "pause_requested": self.cancel_event.pause_requested and self.status == "running",
+                   "paused": self.paused, "paused_s": round(self.paused_seconds(), 1),
+                   "pause_after": (self.paused_after if self.paused else self.component()
+                                   if self.cancel_event.pause_requested and self.status == "running" else None),
+                   "can_pause": self.kind != "transfer",
+                   "server": dict(self.server_ref),
                    "database": self.database, "started": self.started_wall.isoformat(timespec="seconds"),
                    "elapsed_s": round(end - self.t0, 1), "percent": percent, "eta_s": eta,
                    "file": self.file if self.kind == "backup" else None if self.kind == "transfer" else self.source,
@@ -172,6 +220,8 @@ class Job:
                    "error_count": self.error_count, "warning_count": self.warning_count,
                    "log_seq": self.log_seq, "result": copy.deepcopy(self.result), "error": self.error,
                    "history_id": self.id, "history_error": self.history_error, "retried_from": self.retried_from,
+                   "resumed_from": self.resumed_from, "components_done": self.components_done,
+                   "checkpoint_label": self.checkpoint_label, "resume": copy.deepcopy(self.resume_info),
                    "mode": self.options.mode if self.kind == "backup" else
                    self.options.existing if self.kind == "transfer" else None,
                    "target_mode": self.target["mode"] if self.kind == "restore" and self.target else None}
@@ -203,6 +253,7 @@ class JobManager:
         self._lock = threading.Lock()
         self._closed = False
         self.recover_interrupted()
+        self.discard_stale_checkpoints()
 
     def recover_interrupted(self) -> int:
         """Mark history entries left `running` by an ended process as `interrupted`; returns how many."""
@@ -211,6 +262,39 @@ class JobManager:
         except (StoreError, OSError) as e:
             log.warning("could not mark interrupted jobs: %s", e)
             return 0
+
+    def discard_stale_checkpoints(self) -> int:
+        """Remove checklists (and `.part` files) whose History entry is gone or not resumable any more."""
+        folder = os.path.dirname(self.store.checkpoint_path("x"))
+        try:
+            names = [n[:-5] for n in os.listdir(folder) if n.endswith(".json")]
+        except OSError:
+            return 0
+        removed = 0
+        for hid in names:
+            try:
+                entry = self.store.get_history(hid)
+            except (StoreError, OSError):
+                continue
+            if entry is None or entry.get("status") not in RETRYABLE:
+                self.store.discard_checkpoint(hid)
+                removed += 1
+        return removed
+
+    def checkpoint_info(self, entry: dict) -> dict | None:
+        """What a Resume of this History entry would continue from, or None when it cannot be resumed."""
+        if entry.get("kind") not in ("backup", "restore") or entry.get("status") not in RETRYABLE:
+            return None
+        data = Checkpoint(self.store.checkpoint_path(entry["id"])).load()
+        if not data or data.get("kind") != entry.get("kind"):
+            return None
+        if data["kind"] == "backup":
+            if not (isinstance(data.get("part"), str) and os.path.isfile(data["part"])):
+                return None
+            return {"done": int(data.get("items") or 0), "label": data.get("label"),
+                    "tables_done": data.get("tables_done"), "bytes": data.get("offset")}
+        return {"done": int(data.get("done") or 0), "label": data.get("label"),
+                "uncertain": bool(data.get("pending"))}
 
     # -------------------------------------------------- start
 
@@ -228,7 +312,7 @@ class JobManager:
             raise JobError("Choose a database.")
 
     def start_backup(self, server_id: str, dbname: str, options=None, *, password: str | None = None,
-                     retried_from: str | None = None) -> str:
+                     retried_from: str | None = None, resumed_from: str | None = None) -> str:
         server = self._server(server_id, password)
         self._check_db(dbname)
         if options is not None and not isinstance(options, (dict, BackupOptions)):
@@ -239,16 +323,20 @@ class JobManager:
             raise JobError(str(e)) from e
         job = self._register("backup", server, dbname, opts)
         job.retried_from = retried_from
+        self._attach_checkpoint(job, resumed_from, opts.mode != "functions")
         retry = {"options": opts.to_profile()["options"]}
         if retried_from:
             retry["from"] = retried_from
-        self._add_history(job, {"file": None, "part_file": None, "size": None, "mode": opts.mode,
-                                "gzip": bool(opts.gzip), "partial": False, "retry": retry})
+        fields = {"file": None, "part_file": None, "size": None, "mode": opts.mode,
+                  "gzip": bool(opts.gzip), "partial": False, "retry": retry}
+        if resumed_from:
+            fields["resumed_from"] = resumed_from
+        self._add_history(job, fields)
         return self._launch(job)
 
     def start_restore(self, server_id: str, dbname: str, path: str, options=None, *, password: str | None = None,
                       source_history_id: str | None = None, target: dict | None = None,
-                      retried_from: str | None = None) -> str:
+                      retried_from: str | None = None, resumed_from: str | None = None) -> str:
         """Restore `path` into `dbname`. `target`: {mode: existing | create | recreate, owner, allow_non_empty,
         confirm}; recreate needs `confirm` equal to `dbname` (ARCHITECTURE 11.6)."""
         server = self._server(server_id, password)
@@ -267,15 +355,30 @@ class JobManager:
             raise JobError(str(e)) from e
         job = self._register("restore", server, dbname, opts, path, target)
         job.retried_from = retried_from
+        self._attach_checkpoint(job, resumed_from, not opts.single_transaction)
         retry = {"target": dict(target)}   # never the typed confirmation: a retry of "recreate" asks again
         if retried_from:
             retry["from"] = retried_from
-        self._add_history(job, {"file": path, "size": os.path.getsize(path), "source_history_id": source_history_id,
-                                "target_mode": target["mode"],
-                                "options": {"on_error": opts.on_error,
-                                            "single_transaction": opts.single_transaction},
-                                "partial": False, "retry": retry})
+        fields = {"file": path, "size": os.path.getsize(path), "source_history_id": source_history_id,
+                  "target_mode": target["mode"],
+                  "options": {"on_error": opts.on_error, "single_transaction": opts.single_transaction},
+                  "partial": False, "retry": retry}
+        if resumed_from:
+            fields["resumed_from"] = resumed_from
+        self._add_history(job, fields)
         return self._launch(job)
+
+    def _attach_checkpoint(self, job: Job, resumed_from: str | None, enabled: bool) -> None:
+        """Give the job its checklist file; a resume moves the halted attempt's checklist to it (decision 018)."""
+        if not enabled:
+            return
+        ck = Checkpoint(self.store.checkpoint_path(job.id))
+        if resumed_from:
+            os.makedirs(os.path.dirname(ck.path), exist_ok=True)
+            os.replace(self.store.checkpoint_path(resumed_from), ck.path)
+            ck.load()
+            job.resumed_from = resumed_from
+        job.checkpoint = ck
 
     def start_transfer(self, server_id: str, target_server_id: str, spec, *, password: str | None = None,
                        target_password: str | None = None) -> str:
@@ -322,12 +425,45 @@ class JobManager:
         if again:
             raise JobError("A retry of this job is already running.", "conflict")
         dbname = entry.get("database")
+        self.store.discard_checkpoint(history_id)   # Retry starts over: the halted attempt's checklist is dropped
         if kind == "backup":
             return self.start_backup(sid, dbname, info.get("options"), password=password, retried_from=history_id)
         return self.start_restore(sid, dbname, entry.get("file"), entry.get("options"), password=password,
                                   source_history_id=entry.get("source_history_id"),
                                   target=self._retry_target(info.get("target"), target),
                                   retried_from=history_id)
+
+    def resume(self, history_id: str, *, password: str | None = None) -> str:
+        """Continue a failed, cancelled-by-closing or interrupted backup / restore from its checklist (decision 018).
+
+        A restore goes on in the same database as it is, after the components that were committed (the one in
+        progress was rolled back by the server). A backup cuts its `.part` file back to the last checkpoint and
+        goes on from there in a new snapshot. Returns the new job id; its History entry records `resumed_from`."""
+        entry = self.store.get_history(history_id)
+        if entry is None:
+            raise JobError("This History entry no longer exists.", "not_found")
+        if self.checkpoint_info(entry) is None:
+            raise JobError("This job has no checklist to resume from; use Retry to start it again.", "conflict")
+        info = entry.get("retry") if isinstance(entry.get("retry"), dict) else {}
+        sid = (entry.get("server") or {}).get("id")
+        if not sid or self.store.get_server(sid) is None:
+            raise JobError("The server of this job has been removed.", "not_found")
+        with self._lock:
+            again = [j for j in self._jobs.values() if j.status == "running" and j.resumed_from == history_id]
+        if again:
+            raise JobError("A resume of this job is already running.", "conflict")
+        dbname = entry.get("database")
+        old = self._jobs.get(history_id)
+        if old is not None:
+            with old.lock:
+                old.resume_info = None
+        if entry["kind"] == "backup":
+            return self.start_backup(sid, dbname, info.get("options"), password=password, resumed_from=history_id)
+        owner = (info.get("target") or {}).get("owner")
+        return self.start_restore(sid, dbname, entry.get("file"), entry.get("options"), password=password,
+                                  source_history_id=entry.get("source_history_id"),
+                                  target={"mode": "existing", "owner": owner, "allow_non_empty": True},
+                                  resumed_from=history_id)
 
     @staticmethod
     def _retry_target(saved, given):
@@ -430,7 +566,8 @@ class JobManager:
                 with job.lock:
                     job.set_phase("connecting")
                 fn = self._backup_fn or backup.run_backup
-                res = fn(job._server, job.database, job.options, progress=self._tracker(job), cancel=job.cancel_event)
+                res = fn(job._server, job.database, job.options, progress=self._tracker(job), cancel=job.cancel_event,
+                         **self._checkpoint_arg(fn, job))
                 outcome = {"status": "success", "result": res}
             elif job.kind == "transfer":
                 fn = self._transfer_fn or transfer.run_transfer
@@ -443,7 +580,7 @@ class JobManager:
                     job.set_phase("connecting")
                 fn = self._restore_fn or restore.run_restore
                 res = fn(job._server, job.database, job.source, job.options, progress=self._tracker(job),
-                         cancel=job.cancel_event)
+                         cancel=job.cancel_event, **self._checkpoint_arg(fn, job))
                 status = {"ok": "success"}.get(res.get("status"), res.get("status") or "failed")
                 first = (res.get("errors") or [{}])[0].get("message")
                 outcome = {"status": status, "result": res, "error": first if status == "failed" else None}
@@ -459,6 +596,17 @@ class JobManager:
             log.exception("job %s failed", job.id)
             outcome = {"status": "failed", "error": f"Unexpected error: {type(e).__name__}: {e}"}
         self._finish(job, outcome)
+
+    @staticmethod
+    def _checkpoint_arg(fn, job: Job) -> dict:
+        """`checkpoint=` for engines that take it (test doubles may not)."""
+        if job.checkpoint is None:
+            return {}
+        try:
+            takes = "checkpoint" in inspect.signature(fn).parameters
+        except (TypeError, ValueError):
+            takes = False
+        return {"checkpoint": job.checkpoint} if takes else {}
 
     @staticmethod
     def _prepare_target(job: Job) -> None:
@@ -511,7 +659,14 @@ class JobManager:
                 job.cur_rows = res.get("rows_read", job.cur_rows)
             job.part_file = None
             error_count, warning_count = job.error_count, job.warning_count
+            paused_s = round(job.paused_seconds(), 1)
         changes = self._history_fields(job, status, outcome.get("error"), res, duration, error_count, warning_count)
+        if paused_s:
+            changes["paused_s"] = paused_s
+        if job.checkpoint is not None and (status == "success" or (status == "cancelled" and not job.closing)):
+            self.store.discard_checkpoint(job.id)   # done, or cancelled on purpose: nothing to resume
+        resume_info = (self.checkpoint_info({"id": job.id, "kind": job.kind, "status": status})
+                       if job.checkpoint is not None and status in RETRYABLE else None)
         history_error = None
         try:
             self.store.update_history(job.id, changes)
@@ -530,6 +685,7 @@ class JobManager:
             job.add_log("error" if status == "failed" else "info", self._summary(job, status, outcome.get("error"), res),
                         error=status == "failed")
             job.result, job.error = res, outcome.get("error")
+            job.resume_info = resume_info
             job.phase = "done"
             job.status = status   # last: a poll that sees the end status can rely on history being saved
 
@@ -622,6 +778,7 @@ class JobManager:
                 return job.file, job.part_file
         elif event == "object":
             job.objects_done = d.get("objects_done", job.objects_done)
+            job.last_object = " ".join(x for x in (d.get("kind"), d.get("name")) if x) or job.last_object
             job.bytes_written = d.get("bytes_written", job.bytes_written)
             if job.kind == "restore":
                 job.cur_object = {"kind": d.get("kind"), "name": d.get("name")}
@@ -638,7 +795,15 @@ class JobManager:
             job.data_done += job.cur_size
             job.bytes_written = d.get("bytes_written", job.bytes_written)
             job.add_log("info", f"Copied {d.get('name') or job.cur_name}: {rows:,} rows")
+            job.last_object = d.get("name") or job.cur_name
             job.cur_name, job.cur_size, job.cur_est, job.cur_rows, job.cur_bytes = None, 0, 0, 0, 0
+        elif event == "checkpoint":
+            job.components_done, job.checkpoint_label = d.get("done"), d.get("label")
+        elif event == "resume":
+            job.objects_done, job.tables_done = d.get("objects_done", 0), d.get("tables_done", 0)
+            job.rows_done, job.data_done = d.get("rows", 0), d.get("data_done", 0)
+            job.add_log("info", f"Resuming after {d.get('items', 0):,} completed objects; the unfinished part was "
+                                f"cut off")
         elif event == "position":
             job.position = max(job.position, d.get("pos", 0))
             job.rows_done = d.get("rows_loaded", job.rows_done)
@@ -681,6 +846,37 @@ class JobManager:
         job.cancel_event.set()
         return True
 
+    def pause_job(self, job_id: str) -> bool:
+        """Ask a running backup or restore to pause once the table or component in progress is complete (decision
+        017); False when unknown, a transfer, finished, cancelling or already pausing. The job keeps its connection,
+        transaction and file and goes on with the next component on resume."""
+        job = self._jobs.get(job_id)
+        if job is None:
+            return False
+        with job.lock:
+            if (job.kind == "transfer" or job.status != "running" or job.cancel_requested
+                    or job.cancel_event.pause_requested):
+                return False
+            job.cancel_event.pause()
+            current = job.component()
+            job.add_log("info", f"Pause requested: will pause after {current}" if current else
+                        "Pause requested: will pause before the first component")
+        return True
+
+    def resume_job(self, job_id: str) -> bool:
+        """Let a paused job carry on with its next component, or cancel a pause that has not happened yet; False when
+        no pause was asked."""
+        job = self._jobs.get(job_id)
+        if job is None:
+            return False
+        with job.lock:
+            if job.status != "running" or job.cancel_requested or not job.cancel_event.pause_requested:
+                return False
+            if not job.paused:
+                job.add_log("info", "Pause cancelled before it took effect")
+            job.cancel_event.resume()
+        return True
+
     def shutdown(self, timeout: float = SHUTDOWN_TIMEOUT_S) -> None:
         """Cancel every running job and wait up to `timeout` seconds (registered with atexit by `init`)."""
         with self._lock:
@@ -690,6 +886,7 @@ class JobManager:
             with job.lock:
                 job.closing = job.cancel_requested = True
                 job.phase = "cancelling"
+            job.cancel_event.keep_progress = True   # the engine keeps its .part file for a resume (decision 018)
             job.cancel_event.set()
         deadline = time.monotonic() + timeout
         for job in jobs:

@@ -33,10 +33,10 @@ from store import Store, StoreError
 
 log = logging.getLogger(__name__)
 
-APP_VERSION = "0.16.0"
+APP_VERSION = "0.17.0"
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 WORKSPACE_SCRIPTS = ("console.js", "grid.js", "explorer.js", "backup.js", "servers.js", "admin.js", "transfer.js",
-                     "pickers.js", "retry.js")   # served at /ws/<name>, nothing else
+                     "pickers.js", "retry.js", "splash.js")   # served at /ws/<name>, nothing else
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "[::1]"}
 GUARD_HEADER = "X-PGBS"
 TOKEN_COOKIE = "pgbs_launch"
@@ -703,6 +703,23 @@ def create_app(store: Store | None = None, manager: JobManager | None = None,
             raise ApiError("This job is not known.", "not_found")
         return {"cancelled": manager.cancel_job(job_id)}
 
+    @app.post("/api/jobs/<job_id>/pause")
+    def jobs_pause(job_id):
+        """Pause a backup or restore once the table / component in progress is complete (decision 017).
+        `pause_after` names that component."""
+        if manager.get_job(job_id, log_after=10 ** 9) is None:
+            raise ApiError("This job is not known.", "not_found")
+        ok = manager.pause_job(job_id)
+        snap = manager.get_job(job_id, log_after=10 ** 9) or {}
+        return {"paused": ok, "pause_after": snap.get("pause_after")}
+
+    @app.post("/api/jobs/<job_id>/resume")
+    def jobs_resume(job_id):
+        """Let a paused job carry on with its next component, or cancel a pause not yet reached (decision 017)."""
+        if manager.get_job(job_id, log_after=10 ** 9) is None:
+            raise ApiError("This job is not known.", "not_found")
+        return {"resumed": manager.resume_job(job_id)}
+
     # ------------------------------------------------------------ SQL workspace (Step 8)
 
     def number(data: dict, key: str, default):
@@ -822,7 +839,12 @@ def create_app(store: Store | None = None, manager: JobManager | None = None,
 
     @app.get("/api/history")
     def history_list():
-        return jsonify(store.list_history())
+        entries = store.list_history()
+        for e in entries:   # what a Resume would continue from (decision 018)
+            info = manager.checkpoint_info(e) if e.get("status") in jobs.RETRYABLE else None
+            if info is not None:
+                e["resume"] = info
+        return jsonify(entries)
 
     @app.delete("/api/history/<entry_id>")
     def history_delete(entry_id):
@@ -855,6 +877,17 @@ def create_app(store: Store | None = None, manager: JobManager | None = None,
         if target is not None and not isinstance(target, dict):
             raise ApiError("The restore target must be an object.")
         return {"job_id": manager.retry(entry_id, password=server.get("password"), target=target)}, 202
+
+    @app.post("/api/history/<entry_id>/resume")
+    def history_resume(entry_id):
+        """Continue a halted backup or restore from its checklist (decision 018). Body: {password?}."""
+        data = body()
+        entry = store.get_history(entry_id)
+        if entry is None:
+            raise ApiError("This history entry no longer exists.", "not_found")
+        sid = (entry.get("server") or {}).get("id") or ""
+        server = server_for(sid, data.get("password"))
+        return {"job_id": manager.resume(entry_id, password=server.get("password"))}, 202
 
     @app.get("/api/settings")
     def settings_get():

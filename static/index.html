@@ -370,6 +370,7 @@ details.adv > div { margin-top: 12px; }
 </style>
 </head>
 <body>
+<script src="ws/splash.js"></script>
 <div class="app">
   <aside class="side" aria-label="Servers">
     <div class="brand"><div class="brand-mark" id="brand-mark"></div><div>PG Backup Studio<small>PostgreSQL backup &amp; restore</small></div></div>
@@ -433,6 +434,7 @@ const ICONS = {
   lock: ['M5 11h14v10H5z', 'M8 11V7a4 4 0 0 1 8 0v4'],
   key: ['M21 2l-2 2', 'M15.5 7.5l3 3L22 7l-3-3', 'M11.4 11.6a5.5 5.5 0 1 1-7.8 7.8 5.5 5.5 0 0 1 7.8-7.8z', 'M11.4 11.6L19 4'],
   play: ['M6 4l14 8-14 8z'],
+  pause: ['M7 5h3v14H7z', 'M14 5h3v14h-3z'],
   stop: ['M6 6h12v12H6z'],
   chevron: ['M9 18l6-6-6-6'],
   clock: ['M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z', 'M12 6v6l4 2'],
@@ -2016,6 +2018,8 @@ function drawActivity() {
 const STATUS_BADGE = { running: ['info', 'Running'], success: ['ok', 'Succeeded'], failed: ['danger', 'Failed'], cancelled: ['warn', 'Cancelled'], interrupted: ['warn', 'Interrupted'] };
 function statusBadge(st, j) {
   if (st === 'running' && j && j.cancel_requested) return el('span', { class: 'badge warn', text: 'Cancelling…' });
+  if (st === 'running' && j && j.paused) return el('span', { class: 'badge warn', text: 'Paused' });
+  if (st === 'running' && j && j.pause_requested) return el('span', { class: 'badge warn', text: 'Pause pending' });
   if (st === 'success' && j && j.error_count) return el('span', { class: 'badge warn', text: `Done, ${fmt.plural(j.error_count, 'error')}` });
   const [cls, label] = STATUS_BADGE[st] || ['', st];
   return el('span', { class: 'badge ' + cls, text: label });
@@ -2031,6 +2035,12 @@ function jobCard(j) {
   const barCls = snap.status === 'success' ? 'ok' : snap.status === 'failed' ? 'danger' : snap.status === 'running' ? '' : 'warn';
   const cancel = running && !snap.cancel_requested ? el('button', { class: 'btn sm', type: 'button', 'data-focus': 'cancel-' + j.id,
     onclick: (e) => { e.stopPropagation(); cancelJob(snap); } }, icon('stop'), 'Cancel') : null;
+  const pending = snap.pause_requested && !snap.paused;
+  const pause = running && snap.can_pause && !snap.cancel_requested ? el('button', { class: 'btn sm' + (snap.paused ? ' primary' : ''), type: 'button', 'data-focus': 'pause-' + j.id,
+    title: snap.paused ? 'Carry on with the next table or component' : pending ? 'Keep going without pausing'
+      : 'Pause once the table or component in progress is complete; Resume carries on with the next one',
+    onclick: (e) => { e.stopPropagation(); pauseJob(snap, !snap.pause_requested); } },
+    icon(snap.paused ? 'play' : pending ? 'x' : 'pause'), snap.paused ? 'Resume' : pending ? 'Cancel pause' : 'Pause') : null;
   const toggle = () => {
     state.openJob = open ? null : j.id;
     history.replaceState(null, '', open ? '#/activity' : `#/activity/${enc(j.id)}`);
@@ -2047,8 +2057,9 @@ function jobCard(j) {
     el('div', { class: 'job-ic ' + snap.kind }, icon(kindIcon(snap.kind))),
     el('div', { style: 'min-width: 0' }, el('div', { class: 'job-title' }, el('span', { class: 'n', text: `${kindName(snap.kind)} · ${snap.kind === 'transfer' && snap.transfer ? snap.transfer.target.table + ' @ ' : ''}${snap.database}` }), statusBadge(snap.status, snap)),
       el('div', { class: 'job-sub' }, sub)),
-    el('div', { class: 'row' }, cancel, running ? null : retryButton(snap), el('span', { class: 'btn sm ghost icon-only', style: open ? 'transform: rotate(90deg)' : '' }, icon('chevron'))));
-  const line2 = running ? `${fmt.dur(snap.elapsed_s)} elapsed${snap.eta_s !== null && snap.eta_s !== undefined ? ` · about ${fmt.dur(snap.eta_s)} left` : ''}` : `took ${fmt.dur(snap.elapsed_s)}`;
+    el('div', { class: 'row' }, pause, cancel, running ? null : resumeButton(snap), running ? null : retryButton(snap), el('span', { class: 'btn sm ghost icon-only', style: open ? 'transform: rotate(90deg)' : '' }, icon('chevron'))));
+  const line2 = running && snap.paused ? `paused${snap.pause_after ? ` after ${snap.pause_after}` : ''} · ${fmt.dur(snap.elapsed_s)} elapsed`
+    : running && pending ? `will pause after ${snap.pause_after || 'the current component'} · ${fmt.dur(snap.elapsed_s)} elapsed` : running ? `${fmt.dur(snap.elapsed_s)} elapsed${snap.eta_s !== null && snap.eta_s !== undefined ? ` · about ${fmt.dur(snap.eta_s)} left` : ''}` : `took ${fmt.dur(snap.elapsed_s)}`;
   const curText = p.current ? (snap.kind !== 'restore' ? `${p.current.name}${p.current.est_rows ? ` · ${fmt.num(p.current.rows)} / ≈${fmt.num(p.current.est_rows)} rows` : p.current.rows ? ` · ${fmt.num(p.current.rows)} rows` : ''}` : `${p.current.kind || ''} ${p.current.name || ''}`.trim()) : '';
   const prog = el('div', { class: 'job-prog' },
     el('div', { class: 'bar ' + barCls + (running && (pct === null || pct === undefined) ? ' indet' : '') }, el('i', { style: `width: ${pct === null || pct === undefined ? 0 : Math.min(100, pct)}%` })),
@@ -2076,6 +2087,7 @@ function jobBody(j, d) {
     ['File position', `${fmt.bytes(p.position)} / ${fmt.bytes(p.file_size)}`],
     ['Objects', fmt.num(p.objects_done)],
     ['Rows loaded', fmt.num(p.rows)],
+    ['Committed', j.components_done === null || j.components_done === undefined ? '—' : `${fmt.plural(j.components_done, 'component')}${j.checkpoint_label ? ` · ${j.checkpoint_label}` : ''}`],
     ['Errors', fmt.num(j.error_count)],
     ['Warnings', fmt.num(j.warning_count)],
     ['Elapsed', fmt.dur(j.elapsed_s)],
@@ -2083,6 +2095,12 @@ function jobBody(j, d) {
   const body = el('div', { class: 'job-body' },
     el('div', { class: 'kv' }, items.map(([k, v]) => el('div', null, el('div', { class: 'k', text: k }), el('div', { class: 'v', text: v, title: v })))));
   if (j.file) body.appendChild(el('div', { class: 'row', style: 'gap: 8px' }, icon('file'), el('span', { class: 'mono', text: j.file, style: 'word-break: break-all' })));
+  if (j.status === 'running' && j.paused && !j.cancel_requested) body.appendChild(el('div', { class: 'alert info' }, icon('info'), el('div', { class: 'body' },
+    el('b', { text: 'Paused' }),
+    `${j.pause_after ? `${j.pause_after} is complete. ` : ''}The job keeps its connection and its place${j.kind === 'restore' ? ' in the file' : ''}; Resume carries on with the next table or component. `
+      + (j.kind === 'backup' ? 'While paused it keeps its snapshot and its read locks: ALTER, DROP or TRUNCATE on the backed-up tables wait until it ends.'
+        : 'Pausing undoes nothing that was already restored.')
+      + ' Closing the app cancels a paused job (Retry is then in History).')));
   if (j.history_error) body.appendChild(el('div', { class: 'alert warn' }, icon('alert'), el('div', { class: 'body', text: j.history_error })));
   const res = j.result;
   const hint = networkHint(j);
@@ -2132,6 +2150,17 @@ function resultBlock(j, res) {
         el('div', { class: 'o', text: w.object || '' }), el('div', { text: typeof w === 'string' ? w : w.message }))))));
   }
   return wrap;
+}
+
+async function pauseJob(j, pause) {
+  try {
+    const res = pause ? await api('POST', `/api/jobs/${enc(j.id)}/pause`) : await api('POST', `/api/jobs/${enc(j.id)}/resume`);
+    if (pause && res.paused) toast(`The ${j.kind} will pause after ${res.pause_after || 'the current component'} is complete. Until then you can press Cancel pause.`, 'info', 'Pause pending');
+    else if (!pause && res.resumed) toast(j.paused ? `The ${j.kind} carries on with the next table or component.` : `The ${j.kind} keeps going without pausing.`, 'info', j.paused ? 'Resumed' : 'Pause cancelled');
+    const d = state.jobDetail[j.id];
+    if (d) d.snap = null;
+    pollJobs();
+  } catch (e) { toastError(e); }
 }
 
 async function cancelJob(j) {
@@ -2231,7 +2260,7 @@ function historyRow(h) {
       h.error && h.status !== 'success' ? el('div', { class: 'subtle', style: 'color: var(--danger); max-width: 180px; overflow:hidden; text-overflow: ellipsis; white-space: nowrap', title: h.error, text: h.error }) : null),
     el('td', null, el('div', { class: 'actions' },
       canRestore ? el('button', { class: 'btn sm', type: 'button', onclick: () => restoreFromHistory(h) }, icon('restore'), 'Restore') : null,
-      retryButton(h, true), more)));
+      resumeButton(h, true), retryButton(h, true), more)));
 }
 
 function restoreFromHistory(h) {
@@ -2282,6 +2311,7 @@ async function start() {
   window.addEventListener('hashchange', route);
   route();
   pollJobs();
+  if (window.pgbsSplash) window.pgbsSplash.ready(state.version);
 }
 start();
 </script>

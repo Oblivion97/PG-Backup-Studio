@@ -21,8 +21,9 @@ from typing import BinaryIO
 
 import psycopg
 
-from .db import cancel_on_event, connect
-from .util import Cancelled, RestoreError, check_cancel
+from .checkpoint import Checkpoint, fingerprint
+from .db import cancel_on_event, connect, no_session_timeouts
+from .util import Cancelled, RestoreError, check_cancel, pause_point
 
 log = logging.getLogger(__name__)
 
@@ -31,6 +32,8 @@ MAX_LISTED = 1000
 PROGRESS_INTERVAL = 0.25
 SQL_PREVIEW = 160
 _BOM = b"\xef\xbb\xbf"
+GROUP_SECONDS = 1.0        # a checkpoint transaction commits at the first component boundary after this long
+GROUP_STATEMENTS = 50      # ... or after this many statements (keeps the subtransaction cache small)
 
 _NORMAL, _SQ, _ESQ, _DQ, _DOLLAR, _BLOCK = range(6)
 
@@ -53,6 +56,9 @@ _BLOCK_STOP = re.compile(r"/\*|\*/")
 _LABEL = re.compile(r"--\s*Type:\s*(?P<kind>[^;]*?)\s*;\s*Name:\s*(?P<name>.*?)\s*$")
 _COPY_FROM_STDIN = re.compile(r"COPY\s.+\sFROM\s+stdin\s*;?\s*\Z", re.IGNORECASE | re.DOTALL)
 _PRIVILEGE = re.compile(r"(?:GRANT|REVOKE)\s|ALTER\s.+\sOWNER\s+TO\s", re.IGNORECASE | re.DOTALL)
+_SESSION = re.compile(r"\s*(?:SET|RESET)\s|\s*SELECT\s+(?:pg_catalog\.)?set_config\s*\(", re.IGNORECASE)
+_TX_CONTROL = re.compile(r"\s*(?:BEGIN|START\s+TRANSACTION|COMMIT|END|ROLLBACK|ABORT|SAVEPOINT|RELEASE|"
+                         r"PREPARE\s+TRANSACTION)\b", re.IGNORECASE)
 _GRANTEE = re.compile(r'(?:\sTO|\sFROM)\s+("(?:[^"]|"")+"|[^\s;]+)(?:\s+WITH\s+GRANT\s+OPTION)?\s*;?\s*\Z',
                       re.IGNORECASE)
 
@@ -325,16 +331,30 @@ class _Stop(Exception):
     """Internal: end the run after an error (stop mode, single transaction, fatal)."""
 
 
+class _NeedsAutocommit(Exception):
+    """Internal: the statement cannot run inside a transaction block (SQLSTATE 25001) or controls transactions."""
+
+
 class _RestoreRun:
-    """State of one restore: counters, collected errors/warnings and progress reporting."""
+    """State of one restore: counters, collected errors/warnings, progress reporting and the checklist.
+
+    Outside single-transaction mode the file is applied component by component (decision 018). A component is
+    the statements of one labelled object (e.g. a table, its COPY and its grants), or one statement in an unlabelled
+    file. Components run inside short transactions of about a second, each component behind a SAVEPOINT. After each
+    COMMIT the checklist records how many components are done. A halt (network, power, app closed) rolls the open
+    transaction back on the server, so the component that was in progress disappears completely, and a resume
+    (`skip`) starts again exactly at it. Statements that cannot run in a transaction block, and files that manage
+    their own transactions, are run in autocommit as before.
+    """
 
     def __init__(self, opts: RestoreOptions, progress: Callable | None,
-                 cancel: threading.Event | None, file_size: int):
+                 cancel: threading.Event | None, file_size: int, checkpoint: Checkpoint | None = None,
+                 skip: int = 0):
         self.opts = opts
         self.progress = progress
         self.cancel = cancel
         self.file_size = file_size
-        self.statements = self.objects = self.rows = 0
+        self.statements = self.objects = self.rows = self.statements_seen = 0
         self.errors: list[dict] = []
         self.warnings: list[dict] = []
         self.error_count = self.warning_count = 0
@@ -342,6 +362,22 @@ class _RestoreRun:
         self.label = ("", "")
         self.status = "ok"
         self._last_emit = 0.0
+        # checklist (decision 018)
+        self.ckpt = checkpoint
+        self.skip = skip                       # components already committed by an earlier attempt
+        self.comp = -1                         # index of the component in progress
+        self.grouping = not opts.single_transaction
+        self.in_tx = False
+        self.group_t0 = 0.0
+        self.group_statements = 0
+        self.xid: str | None = None
+        self.comp_sql: list[Statement] = []    # the current component's SQL statements, for a replay in autocommit
+        self.comp_has_copy = False
+        self.comp_autocommit = False           # the current component runs in autocommit (see _NeedsAutocommit)
+        self._last_saved = 0.0
+        self.done_label: str | None = None
+        self.sp_open = False                   # SAVEPOINT pgbs_c of the component in progress is open
+        self.halted = False                    # cancelled or stopped: see finish_halted
 
     def emit(self, event: str, data: dict) -> None:
         if self.progress is not None:
@@ -353,19 +389,26 @@ class _RestoreRun:
     def execute(self, conn: psycopg.Connection, raw: BinaryIO, reader: BinaryIO) -> None:
         self.emit("phase", {"name": "restore"})
         self.emit("totals", {"file_size": self.file_size})
+        if self.skip:
+            self.emit("log", {"level": "info", "msg": f"Resuming: {self.skip:,} components were already restored; "
+                                                      f"skipping them"})
         try:
             if self.opts.single_transaction:
                 with conn.transaction():
                     self._run_all(conn, raw, reader)
             else:
                 self._run_all(conn, raw, reader)
+                self._end_component(conn, last=True)
             self.status = "completed_with_errors" if self.error_count else "ok"
         except Cancelled:
+            self.halted = True
             self.status = "cancelled"
             self.emit("log", {"level": "warning", "msg": "Restore cancelled by user"})
         except _Stop:
+            self.halted = True
             self.status = "failed"
         except psycopg.Error as e:
+            self.halted = True
             if self._cancel_requested():
                 self.status = "cancelled"
                 self.emit("log", {"level": "warning", "msg": "Restore cancelled by user"})
@@ -377,6 +420,108 @@ class _RestoreRun:
 
     def _cancel_requested(self) -> bool:
         return self.cancel is not None and self.cancel.is_set()
+
+    # -------------------------------------------------- transactions and the checklist
+
+    def _begin(self, conn: psycopg.Connection) -> None:
+        conn.execute("BEGIN")
+        self.in_tx = True
+        self.group_t0, self.group_statements = time.monotonic(), 0
+        self.xid = None
+        if self.ckpt is not None:
+            q = ("SELECT pg_current_xact_id()::text" if conn.info.server_version >= 130000
+                 else "SELECT txid_current()::text")
+            self.xid = conn.execute(q).fetchone()[0]
+
+    def _commit(self, conn: psycopg.Connection, done: int, label: str | None = None) -> None:
+        """COMMIT the open group; `done` components are then complete. The pending note makes a crash between the
+        two writes harmless: a resume asks the server whether this transaction committed."""
+        if self.ckpt is not None:
+            self.ckpt.update(pending={"xid": self.xid, "upto": done})
+        conn.execute("COMMIT")
+        self.in_tx = False
+        self._saved(done, durable=False, label=label)
+
+    def _saved(self, done: int, durable: bool, label: str | None = None) -> None:
+        self._last_saved = time.monotonic()
+        if label is not None:
+            self.done_label = label
+        if self.ckpt is not None:
+            self.ckpt.update(durable=durable, done=done, pending=None, label=self.done_label)
+        self.emit("checkpoint", {"done": done, "label": self.done_label})
+
+    def _rollback(self, conn: psycopg.Connection) -> None:
+        if self.in_tx:
+            self.in_tx = False
+            try:
+                if not conn.broken:
+                    conn.execute("ROLLBACK")
+            except psycopg.Error:
+                log.warning("rollback after a halted restore failed", exc_info=True)
+
+    def finish_halted(self, conn: psycopg.Connection) -> None:
+        """After a Cancel or a fatal error: drop the component in progress and commit the finished ones before it,
+        so that what was restored stays (as before checkpoints existed). Called once the cancel watcher has stopped,
+        so that it cannot cancel this COMMIT."""
+        if not (self.halted and self.in_tx):
+            return
+        try:
+            if conn.broken:
+                self.in_tx = False
+                return
+            if self.sp_open:
+                conn.execute("ROLLBACK TO SAVEPOINT pgbs_c")
+                self._commit(conn, max(self.comp, 0))
+            else:   # halted between two components: the last one is complete
+                self._commit(conn, self.comp + 1)
+        except psycopg.Error:
+            log.warning("could not keep the finished components", exc_info=True)
+            self._rollback(conn)
+
+    def _end_component(self, conn: psycopg.Connection, last: bool = False) -> None:
+        """The component in progress is complete: commit when the group is due (or a pause waits), then pause."""
+        if self.comp < self.skip:
+            return
+        done = self.comp + 1
+        label = " ".join(x for x in self.label if x) or f"statement {done:,}"
+        self.done_label = label   # committed with the group below
+        pausing = bool(getattr(self.cancel, "pause_requested", False))
+        if self.in_tx:
+            conn.execute("RELEASE SAVEPOINT pgbs_c")
+            self.sp_open = False
+            if (last or pausing or time.monotonic() - self.group_t0 >= GROUP_SECONDS
+                    or self.group_statements >= GROUP_STATEMENTS):
+                self._commit(conn, done, label)
+        elif last or pausing or time.monotonic() - self._last_saved >= GROUP_SECONDS:
+            self._saved(done, durable=True, label=label)   # autocommit: each statement committed itself
+
+    def _start_component(self, conn: psycopg.Connection) -> None:
+        self.comp += 1
+        self.comp_sql, self.comp_has_copy, self.comp_autocommit = [], False, False
+        if self.comp < self.skip:
+            return
+        if self.grouping:
+            if not self.in_tx:
+                self._begin(conn)
+            conn.execute("SAVEPOINT pgbs_c")
+            self.sp_open = True
+
+    def _to_autocommit(self, conn: psycopg.Connection, cur: psycopg.Cursor, st: Statement, raw: BinaryIO,
+                       for_good: bool) -> None:
+        """Undo the component in progress, commit the ones before it and run it again in autocommit."""
+        conn.execute("ROLLBACK TO SAVEPOINT pgbs_c")
+        self.sp_open = False
+        self._commit(conn, self.comp)
+        if for_good:
+            self.grouping = False
+            self.emit("log", {"level": "warning", "msg": "The file manages its own transactions: from here on a "
+                                                         "resume may repeat the last component"})
+        self.comp_autocommit = True
+        for prev in self.comp_sql[:-1] if self.comp_sql and self.comp_sql[-1] is st else self.comp_sql:
+            self._sql(conn, cur, prev)
+        self._run_statement(conn, cur, st, raw)
+
+    # -------------------------------------------------- statements
 
     def _run_all(self, conn: psycopg.Connection, raw: BinaryIO, reader: BinaryIO) -> None:
         cur = conn.cursor()
@@ -390,12 +535,88 @@ class _RestoreRun:
             except RestoreError as e:
                 self._record(self.errors, "error", (None, str(e)), "", 0)
                 raise _Stop from e
+            if not self.statements_seen or (st.label_kind, st.label_name) != self.label or not any(self.label):
+                # a component boundary: the previous one (e.g. a table and its COPY) is complete. The only place a
+                # pause takes effect (decision 017) and a checkpoint is written (decision 018)
+                if self.statements_seen and not self.opts.single_transaction:
+                    self._end_component(conn)
+                pause_point(self.cancel)
+                if not self.opts.single_transaction:
+                    self._start_component(conn)
+            self.statements_seen += 1
             self._track_label(st)
-            if st.kind == "copy":
-                self._copy(conn, cur, st, raw)
+            if self.comp < self.skip and not self.opts.single_transaction:
+                if st.kind == "sql" and _SESSION.match(st.sql):
+                    self._sql(conn, cur, st)   # session settings of the skipped part still apply
+                self._position(raw)
+                continue
+            if st.kind == "sql":
+                self.comp_sql.append(st)
             else:
-                self._sql(conn, cur, st)
+                self.comp_has_copy = True
+            try:
+                if self.in_tx and st.kind == "sql" and _TX_CONTROL.match(st.sql):
+                    raise _NeedsAutocommit
+                self._run_statement(conn, cur, st, raw)
+            except _NeedsAutocommit:
+                self._to_autocommit(conn, cur, st, raw, for_good=_TX_CONTROL.match(st.sql) is not None)
+            self.group_statements += 1
             self._position(raw)
+
+    def _run_statement(self, conn: psycopg.Connection, cur: psycopg.Cursor, st: Statement, raw: BinaryIO) -> None:
+        if st.kind == "copy":
+            self._copy(conn, cur, st, raw)
+        else:
+            self._sql(conn, cur, st)
+
+    def _guarded(self, conn: psycopg.Connection, cur: psycopg.Cursor, st: Statement, privilege: bool, run) -> bool:
+        """Run `run()`: in a group behind a statement SAVEPOINT (continue mode, privileges), so that one failed
+        statement does not abort the component. True when it succeeded."""
+        grouped = self.in_tx and not self.comp_autocommit
+        sp = grouped and (self.opts.on_error == "continue" or privilege)
+        try:
+            if sp:
+                cur.execute("SAVEPOINT pgbs_s")
+            if privilege and self.opts.single_transaction:
+                with conn.transaction():
+                    run()
+            else:
+                run()
+            if sp:
+                cur.execute("RELEASE SAVEPOINT pgbs_s")
+            self.statements += 1
+            return True
+        except psycopg.Error as e:
+            if self._cancel_requested():
+                raise Cancelled("Cancelled by user") from e
+            if grouped and not conn.broken:
+                if e.sqlstate == "25001" and not self.comp_has_copy:
+                    raise _NeedsAutocommit from e
+                if sp:
+                    cur.execute("ROLLBACK TO SAVEPOINT pgbs_s")
+            self._failed(conn, st, e, privilege)
+            return False
+
+    def _sql(self, conn: psycopg.Connection, cur: psycopg.Cursor, st: Statement) -> None:
+        self._guarded(conn, cur, st, bool(_PRIVILEGE.match(st.sql)), lambda: cur.execute(st.sql))
+
+    def _copy(self, conn: psycopg.Connection, cur: psycopg.Cursor, st: Statement, raw: BinaryIO) -> None:
+        rows = [0]
+
+        def run() -> None:
+            with cur.copy(st.sql) as cp:
+                for batch in st.data:
+                    check_cancel(self.cancel)
+                    cp.write(batch)
+                    rows[0] += batch.count(b"\n")
+                    self._position(raw, rows[0])
+        try:
+            ok = self._guarded(conn, cur, st, False, run)
+        except RestoreError as e:
+            self._record(self.errors, "error", (None, str(e)), st.sql, st.line)
+            raise _Stop from e
+        if ok:
+            self.rows += rows[0]
 
     def _track_label(self, st: Statement) -> None:
         label = (st.label_kind, st.label_name)
@@ -403,35 +624,6 @@ class _RestoreRun:
             self.label = label
             self.objects += 1
             self.emit("object", {"kind": label[0], "name": label[1], "objects_done": self.objects})
-
-    def _sql(self, conn: psycopg.Connection, cur: psycopg.Cursor, st: Statement) -> None:
-        privilege = bool(_PRIVILEGE.match(st.sql))
-        try:
-            if privilege and self.opts.single_transaction:
-                with conn.transaction():
-                    cur.execute(st.sql)
-            else:
-                cur.execute(st.sql)
-            self.statements += 1
-        except psycopg.Error as e:
-            self._failed(conn, st, e, privilege)
-
-    def _copy(self, conn: psycopg.Connection, cur: psycopg.Cursor, st: Statement, raw: BinaryIO) -> None:
-        rows = 0
-        try:
-            with cur.copy(st.sql) as cp:
-                for batch in st.data:
-                    check_cancel(self.cancel)
-                    cp.write(batch)
-                    rows += batch.count(b"\n")
-                    self._position(raw, rows)
-            self.rows += rows
-            self.statements += 1
-        except RestoreError as e:
-            self._record(self.errors, "error", (None, str(e)), st.sql, st.line)
-            raise _Stop from e
-        except psycopg.Error as e:
-            self._failed(conn, st, e, False)
 
     def _failed(self, conn: psycopg.Connection, st: Statement, e: psycopg.Error, privilege: bool) -> None:
         """Classify a failed statement as warning or error; raise _Stop when the run must end.
@@ -502,25 +694,69 @@ def _diag(e: psycopg.Error) -> tuple[str | None, str]:
     return getattr(e, "sqlstate", None), message
 
 
+def resolve_checkpoint(conn: psycopg.Connection, state: dict) -> tuple[int, str | None]:
+    """How many components an earlier attempt committed: `done`, or the pending group's end if its transaction
+    committed on the server. Returns (done, warning)."""
+    done = int(state.get("done") or 0)
+    pending = state.get("pending")
+    if not isinstance(pending, dict) or not pending.get("xid"):
+        return done, None
+    if conn.info.server_version >= 130000:
+        row = conn.execute("SELECT pg_xact_status(%s::xid8)", (pending["xid"],)).fetchone()
+    else:
+        row = conn.execute("SELECT txid_status(%s::bigint)", (pending["xid"],)).fetchone()
+    status = row[0] if row else None
+    if status == "committed":
+        return int(pending.get("upto") or done), None
+    if status in ("aborted", "in progress"):
+        return done, None
+    return done, ("The server no longer knows whether the last transaction of the halted restore committed; "
+                  "resuming from the checkpoint before it (expect some \"already exists\" errors).")
+
+
 def run_restore(server: dict, dbname: str, path: str, options: RestoreOptions | dict | None = None,
                 progress: Callable[[str, dict], None] | None = None,
-                cancel: threading.Event | None = None) -> dict:
-    """Apply a backup file to an existing database and return the result dict (see ARCHITECTURE 8.1)."""
+                cancel: threading.Event | None = None, checkpoint: Checkpoint | None = None) -> dict:
+    """Apply a backup file to an existing database and return the result dict (see ARCHITECTURE 8.1).
+
+    `checkpoint`: the job's checklist (decision 018). Empty: a new one is started. Holding an earlier attempt's
+    checklist for this file: the restore resumes after the components that attempt committed.
+    """
     opts = RestoreOptions.from_value(options)
     if not os.path.isfile(path):
         raise RestoreError(f"Backup file not found: {path}")
+    if opts.single_transaction:
+        checkpoint = None   # all or nothing: there is nothing to resume
     started = time.monotonic()
-    run = _RestoreRun(opts, progress, cancel, os.path.getsize(path))
     conn = connect(server, dbname, autocommit=True)
     try:
+        no_session_timeouts(conn)
+        skip, note = 0, None
+        if checkpoint is not None:
+            state = checkpoint.data or checkpoint.load()
+            if state and state.get("kind") == "restore":
+                if state.get("fingerprint") != fingerprint(path):
+                    raise RestoreError("The backup file changed since the halted restore, so it cannot be resumed. "
+                                       "Use Retry to restore it from the start.")
+                skip, note = resolve_checkpoint(conn, state)
+                checkpoint.update(done=skip, pending=None)
+            else:
+                checkpoint.save({"kind": "restore", "file": path, "fingerprint": fingerprint(path), "done": 0,
+                                 "pending": None})
+        run = _RestoreRun(opts, progress, cancel, os.path.getsize(path), checkpoint, skip)
+        if note:
+            run._record(run.warnings, "warning", (None, note), "", 0)
         raw, reader = open_backup(path)
         try:
             with cancel_on_event(conn, cancel):
                 run.execute(conn, raw, reader)
+            run.finish_halted(conn)
         finally:
             if reader is not raw:
                 reader.close()
             raw.close()
     finally:
         conn.close()
-    return run.result(time.monotonic() - started)
+    res = run.result(time.monotonic() - started)
+    res["resumed_after"] = skip
+    return res

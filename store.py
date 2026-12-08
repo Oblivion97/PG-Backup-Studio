@@ -524,6 +524,28 @@ class Store:
         with self.lock:
             return [dict(e) for e in reversed(self._entries(self._read(HISTORY)))]
 
+    # ------------------------------------------------------------ checklists of halted jobs (decision 018)
+
+    def checkpoint_path(self, entry_id: str) -> str:
+        """Where the checklist of a backup / restore job is kept (`checkpoints/<history id>.json`)."""
+        return str(self.dir / "checkpoints" / f"{entry_id}.json")
+
+    def discard_checkpoint(self, entry_id: str) -> None:
+        """Remove a job's checklist and the unfinished `.part` file of a halted backup."""
+        path = self.checkpoint_path(entry_id)
+        try:
+            with open(path, encoding="utf-8") as f:
+                part = json.load(f).get("part")
+        except (OSError, ValueError, AttributeError):
+            part = None
+        for p in ([part] if isinstance(part, str) and part.endswith(".part") else []) + [path, path + ".tmp"]:
+            try:
+                os.remove(p)
+            except FileNotFoundError:
+                pass
+            except OSError as e:
+                log.warning("could not remove %s: %s", p, e)
+
     def delete_history(self, entry_id: str, *, delete_file: bool = False) -> dict | None:
         """Remove an entry; with `delete_file` also the backup file it points to (only `.sql`/`.sql.gz`),
         or the `.sql` files of a functions backup folder (the folder too once it is empty)."""
@@ -546,10 +568,12 @@ class Store:
                 deleted = _delete_function_folder(path)
             doc["entries"].remove(entry)
             self._write(HISTORY, doc)
-            return {**entry, "file_deleted": deleted}
+        self.discard_checkpoint(entry_id)
+        return {**entry, "file_deleted": deleted}
 
     def mark_interrupted(self) -> list[dict]:
-        """Turn every `running` entry into `interrupted` and delete its recorded `.part` file."""
+        """Turn every `running` entry into `interrupted` and delete its recorded `.part` file, unless the job kept a
+        checklist: then the `.part` file stays for a resume (decision 018)."""
         with self.lock:
             doc = self._read(HISTORY)
             changed = []
@@ -557,7 +581,8 @@ class Store:
                 if e.get("status") != "running":
                     continue
                 part = e.get("part_file")
-                if isinstance(part, str) and part.endswith(".part") and os.path.isfile(part):
+                resumable = os.path.isfile(self.checkpoint_path(e["id"]))
+                if isinstance(part, str) and part.endswith(".part") and os.path.isfile(part) and not resumable:
                     try:
                         os.remove(part)
                     except OSError as err:

@@ -56,10 +56,65 @@ class CycleError(EngineError):
         super().__init__(f"Circular dependency between objects: {names}")
 
 
+PAUSE_POLL_S = 0.2
+
+
+class JobControl(threading.Event):
+    """A job's cancel event that can also pause it (decision 017).
+
+    Set = cancel, exactly like a plain `threading.Event`, so `check_cancel` and `cancel_on_event` need no change.
+    `pause()` closes a gate that only `pause_point` waits at: between two tables or components, never in the middle
+    of one. There the worker waits with its connection, transaction, snapshot and file position kept until `resume()`
+    or a cancel, then carries on with the next component. `resume()` before the gate is reached withdraws the pause.
+    `on_pause` / `on_resume` are called from the worker thread when it actually stops and starts again.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._running = threading.Event()
+        self._running.set()
+        self.on_pause: Callable[[], None] | None = None
+        self.on_resume: Callable[[], None] | None = None
+
+    @property
+    def pause_requested(self) -> bool:
+        return not self._running.is_set()
+
+    def pause(self) -> None:
+        self._running.clear()
+
+    def resume(self) -> None:
+        self._running.set()
+
+    def wait_if_paused(self) -> None:
+        """Block while paused; raise `Cancelled` when cancelled meanwhile."""
+        if self._running.is_set() or self.is_set():
+            return
+        if self.on_pause is not None:
+            self.on_pause()
+        try:
+            while not self._running.wait(PAUSE_POLL_S):
+                if self.is_set():
+                    raise Cancelled("Cancelled by user")
+        finally:
+            if self.on_resume is not None:
+                self.on_resume()
+
+
 def check_cancel(ev: threading.Event | None) -> None:
     """Raise `Cancelled` when the cancel event is set."""
     if ev is not None and ev.is_set():
         raise Cancelled("Cancelled by user")
+
+
+def pause_point(ev: threading.Event | None) -> None:
+    """A boundary between two tables or components: wait here while a `JobControl` is paused, then check cancel.
+
+    Called only where nothing is half done, so a pause never splits a table or an object (decision 017)."""
+    wait = getattr(ev, "wait_if_paused", None)
+    if wait is not None:
+        wait()
+    check_cancel(ev)
 
 
 def lit(v: Any) -> str:
