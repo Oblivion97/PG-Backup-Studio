@@ -166,12 +166,14 @@ def _saved_name(item) -> str:
     return "(invalid entry)"
 
 
-def read_set(relations: list[dict], mode: str, options: list[TableOption]) -> dict:
+def read_set(relations: list[dict], mode: str, options: list[TableOption],
+             skip_sequences: set[int] | frozenset = frozenset()) -> dict:
     """Exactly what the backup will read: `{tables, sequences, schemas, skipped_sequences}`.
 
     Tables: leaves of Full roots and Latest-N roots (`only` = plain table); nothing for
     Schema-only roots. Sequences: all, except those owned by a Schema-only table that the login
-    cannot SELECT (their value is skipped with a warning). Schema mode reads no data.
+    cannot SELECT and those in `skip_sequences` (their value is skipped with a warning).
+    Schema mode reads no data.
     """
     out = {"tables": [], "sequences": [], "schemas": set(), "skipped_sequences": []}
     if mode == "schema":
@@ -188,7 +190,7 @@ def read_set(relations: list[dict], mode: str, options: list[TableOption]) -> di
         entry = {"oid": r["oid"], "qname": r["qname"]}
         if r["kind"] == "S":
             owner = r["owned_by_relid"]
-            if owner is not None and data_of(owner) == "schema" and not r["can_lock"]:
+            if r["oid"] in skip_sequences or (owner is not None and data_of(owner) == "schema" and not r["can_lock"]):
                 out["skipped_sequences"].append(entry)
                 continue
             out["sequences"].append(entry)
@@ -203,11 +205,12 @@ def read_set(relations: list[dict], mode: str, options: list[TableOption]) -> di
 
 
 _PERMISSIONS_SQL = """
-SELECT 'schema_usage' AS kind, n.nspname AS schema, NULL::name AS name, quote_ident(n.nspname) AS qname
+SELECT 'schema_usage' AS kind, n.nspname AS schema, NULL::name AS name, quote_ident(n.nspname) AS qname,
+       NULL::oid AS oid
 FROM pg_namespace n
 WHERE n.oid = ANY(%(schemas)s::oid[]) AND NOT has_schema_privilege(n.oid, 'USAGE')
 UNION ALL
-SELECT CASE WHEN p.can_select THEN 'rls' ELSE 'table_select' END, n.nspname, c.relname, c.oid::regclass::text
+SELECT CASE WHEN p.can_select THEN 'rls' ELSE 'table_select' END, n.nspname, c.relname, c.oid::regclass::text, c.oid
 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
 CROSS JOIN LATERAL (SELECT has_table_privilege(c.oid, 'SELECT') OR (
     EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped)
@@ -215,7 +218,7 @@ CROSS JOIN LATERAL (SELECT has_table_privilege(c.oid, 'SELECT') OR (
                     AND NOT has_column_privilege(c.oid, a.attnum, 'SELECT'))) AS can_select) p
 WHERE c.oid = ANY(%(tables)s::oid[]) AND (NOT p.can_select OR row_security_active(c.oid))
 UNION ALL
-SELECT 'sequence_select', n.nspname, c.relname, c.oid::regclass::text
+SELECT 'sequence_select', n.nspname, c.relname, c.oid::regclass::text, c.oid
 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
 WHERE c.oid = ANY(%(sequences)s::oid[])
   AND CASE WHEN c.relkind = 'S' THEN NOT has_sequence_privilege(c.oid, 'SELECT') ELSE false END
@@ -247,8 +250,83 @@ def check_permissions(conn: psycopg.Connection, reads: dict) -> list[dict]:
     for r in sorted(rows, key=lambda r: (_PROBLEM_ORDER[r["kind"]], r["schema"], r["name"] or "")):
         fixes = ["exclude_schema"] + (["schema_only"] if r["kind"] in ("table_select", "rls") else [])
         problems.append({"kind": r["kind"], "schema": r["schema"], "name": r["name"], "qname": r["qname"],
-                         "message": _problem_message(r["kind"], r["qname"]), "fixes": fixes})
+                         "oid": r["oid"], "message": _problem_message(r["kind"], r["qname"]), "fixes": fixes})
     return problems
+
+
+_SKIP_REASON = {"schema_usage": "no USAGE: its tables are saved as structure only", "table_select": "no SELECT: structure only",
+                "rls": "row-level security applies: structure only",
+                "sequence_select": "no SELECT: current value not saved"}
+
+
+def resolve_unreadable(conn: psycopg.Connection, schemas: list[str] | None, mode: str,
+                       options: list[TableOption], skip: bool) -> dict:
+    """What the backup reads, and (with `skip`) what it reduces because the login cannot read it.
+
+    With `skip`, every permission problem is worked around instead of blocking; the structure of
+    everything is still written (it comes from the system catalog, readable by any login):
+    tables the login cannot read completely (no SELECT, row-level security that applies, or in a
+    schema without USAGE) are backed up as Schema only (a partitioned table as a whole), and
+    sequences without SELECT or in a schema without USAGE keep their definition but not their
+    current value. Tables in a schema without USAGE are never locked (LOCK needs USAGE).
+    Returns `{relations, options, reads, problems, skipped, unreadable_roots}`: `problems` is
+    what still blocks, `skipped` one entry `{kind, qname, reason}` per object reduced,
+    `unreadable_roots` the oids of root tables forced to Schema only.
+    """
+    relations = catalog.list_relations(conn, schemas)
+    reads = read_set(relations, mode, options)
+    problems = check_permissions(conn, reads)
+    out = {"relations": relations, "options": options, "reads": reads, "problems": problems,
+           "skipped": [], "unreadable_roots": set()}
+    if not skip or not problems:
+        return out
+    no_usage = {p["schema"] for p in problems if p["kind"] == "schema_usage"}
+    if no_usage:
+        relations = [dict(r, can_lock=False) if r["schema"] in no_usage else r for r in relations]
+    by_oid = {r["oid"]: r for r in relations}
+    by_key = {o.key: o for o in options}
+    skipped = [{"kind": "schema", "qname": display_ident(n), "reason": _SKIP_REASON["schema_usage"]}
+               for n in sorted(no_usage)]
+    forced: set[int] = set()
+    skip_seqs: set[int] = set()
+
+    def force(rel: dict, reason: str) -> None:
+        root = by_oid.get(rel["root_oid"], rel)
+        if root["oid"] not in forced:
+            forced.add(root["oid"])
+            by_key[(root["schema"], root["name"])] = TableOption(root["schema"], root["name"], "schema")
+            skipped.append({"kind": "table", "qname": root["qname"], "reason": reason})
+
+    def drop_seq(rel: dict, reason: str) -> None:
+        if rel["oid"] not in skip_seqs:
+            skip_seqs.add(rel["oid"])
+            skipped.append({"kind": "sequence", "qname": rel["qname"], "reason": reason})
+
+    for p in problems:
+        rel = by_oid.get(p["oid"]) if p["oid"] is not None else None
+        if rel is None:
+            continue
+        if p["kind"] == "sequence_select":
+            drop_seq(rel, _SKIP_REASON["sequence_select"])
+        else:
+            force(rel, _SKIP_REASON[p["kind"]])
+    for t in reads["tables"] + reads["sequences"]:   # what is left in schemas without USAGE
+        rel = by_oid[t["oid"]]
+        if rel["schema"] in no_usage:
+            if rel["kind"] == "S":
+                drop_seq(rel, "schema has no USAGE: current value not saved")
+            else:
+                force(rel, "schema has no USAGE: structure only")
+    options = list(by_key.values())
+    reads = read_set(relations, mode, options, skip_seqs)
+    out.update(relations=relations, options=options, reads=reads, problems=check_permissions(conn, reads),
+               skipped=skipped, unreadable_roots=forced)
+    return out
+
+
+def skipped_warnings(skipped: list[dict]) -> list[str]:
+    """One warning line per object reduced because the login cannot read it."""
+    return [f"Not readable by this login, {s['reason']}: {s['kind']} {s['qname']}." for s in skipped]
 
 
 def order_index_check(conn: psycopg.Connection, relid: int, column: str) -> dict:
@@ -316,7 +394,8 @@ def _index_verdict(column: str, attnum: int | None, null_safe: bool, indexes: li
 
 def run_precheck(server: dict, dbname: str, schemas: list[str] | None = None, mode: str = "full",
                  tables: list | None = None, thresholds: Thresholds | dict | None = None,
-                 lock_wait_s: float = 2.0, cancel: threading.Event | None = None) -> dict:
+                 lock_wait_s: float = 2.0, cancel: threading.Event | None = None,
+                 skip_unreadable: bool = False) -> dict:
     """Pre-backup check on its own short autocommit, read-only connection (ARCHITECTURE 9.2)."""
     conn = connect(server, dbname, autocommit=True)
     try:
@@ -326,7 +405,7 @@ def run_precheck(server: dict, dbname: str, schemas: list[str] | None = None, mo
                             "SET statement_timeout = '60s'", "SET client_encoding = 'UTF8'"):
                 conn.execute(setting)
             conn.execute(f"SET lock_timeout = '{int(max(lock_wait_s, 0) * 1000)}ms'")
-            return run_check(conn, schemas, mode, tables, thresholds, cancel)
+            return run_check(conn, schemas, mode, tables, thresholds, cancel, skip_unreadable)
     except (Cancelled, EngineError):
         raise
     except psycopg.Error as e:
@@ -339,12 +418,17 @@ def run_precheck(server: dict, dbname: str, schemas: list[str] | None = None, mo
 
 def run_check(conn: psycopg.Connection, schemas: list[str] | None = None, mode: str = "full",
               tables: list | None = None, thresholds: Thresholds | dict | None = None,
-              cancel: threading.Event | None = None) -> dict:
-    """The pre-check on an open connection (search_path = pg_catalog); see `run_precheck`."""
+              cancel: threading.Event | None = None, skip_unreadable: bool = False) -> dict:
+    """The pre-check on an open connection (search_path = pg_catalog); see `run_precheck`.
+
+    With `skip_unreadable`, objects the login cannot read are listed in `skipped` (tables become
+    Schema only, sequences lose their value) instead of blocking; table entries keep the user's option and carry `unreadable: true`.
+    """
     limits = thresholds if isinstance(thresholds, Thresholds) else Thresholds.from_settings(thresholds)
     info = _server(conn)
     relations = catalog.list_relations(conn, schemas)
     options, ignored = reconcile_table_options(relations, tables)
+    access = resolve_unreadable(conn, schemas, mode, options, skip_unreadable)
     chosen = options_by_root(relations, options)
     check_cancel(cancel)
     roots = [r for r in relations if r["kind"] in ("r", "p") and r["oid"] == r["root_oid"]]
@@ -361,9 +445,12 @@ def run_check(conn: psycopg.Connection, schemas: list[str] | None = None, mode: 
     check_cancel(cancel)
     entries = [_table_entry(r, by_root[r["oid"]], sizes, candidates.get(r["oid"], []), chosen.get(r["oid"]),
                             limits, checks, cancel) for r in roots]
-    problems = check_permissions(conn, read_set(relations, mode, options))
+    for r, e in zip(roots, entries):
+        e["unreadable"] = r["oid"] in access["unreadable_roots"]
+    problems = access["problems"]
     return {"server": info, "thresholds": {"large_mb": limits.large_mb, "large_rows": limits.large_rows},
             "tables": entries, "problems": problems, "blocking": bool(problems),
+            "skip_unreadable": skip_unreadable, "skipped": access["skipped"],
             "locks": _exclusive_locks(conn, relations), "ignored_options": ignored,
             "impact": _impact(entries, mode), "notes": [LOAD_NOTE]}
 
@@ -484,6 +571,8 @@ def _impact(entries: list[dict], mode: str) -> dict:
     if mode != "schema":
         for e in entries:
             opt = e["option"]
+            if e.get("unreadable"):
+                continue
             if opt["data"] == "full":
                 data_bytes, rows, tables = data_bytes + e["size"], rows + e["est_rows"], tables + 1
             elif opt["data"] == "latest":

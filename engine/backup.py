@@ -19,7 +19,7 @@ import threading
 import time
 from collections import defaultdict
 from collections.abc import Callable
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, field, fields, replace
 from datetime import datetime
 
 import psycopg
@@ -28,8 +28,8 @@ from psycopg import errors, sql
 from . import catalog
 from .catalog import Catalog
 from .db import cancel_on_event, connect, require_supported
-from .precheck import (TableOption, check_permissions, display_ident, options_by_root, parse_table_options,
-                       read_set, scaled_estimate)
+from .precheck import (TableOption, display_ident, options_by_root, parse_table_options, resolve_unreadable,
+                       scaled_estimate, skipped_warnings)
 from .util import (BackupBlockedError, BackupError, Cancelled, CycleError, EngineError, LockTimeoutError,
                    check_cancel, ident, lit, qname, stmt, topo_sort)
 
@@ -92,6 +92,8 @@ class BackupOptions:
 
     `lock_timeout_s`: seconds to wait for a table lock (0 = wait forever). `speed_limit_mb_s`:
     MiB/s of COPY data (None = no limit). `tables`: TableOption dicts (only non-full ones matter).
+    `skip_unreadable`: back up what the login can read instead of refusing to start (tables it
+    cannot read become Schema only, see `precheck.resolve_unreadable`).
     """
     mode: str = "full"
     schemas: list[str] | None = None
@@ -102,6 +104,7 @@ class BackupOptions:
     lock_timeout_s: float = 10
     speed_limit_mb_s: float | None = None
     tables: list = field(default_factory=list)
+    skip_unreadable: bool = False
 
     @classmethod
     def from_dict(cls, data: dict | None) -> "BackupOptions":
@@ -144,6 +147,8 @@ class BackupOptions:
         if self.speed_limit_mb_s is not None and not _number_between(self.speed_limit_mb_s, MIN_SPEED_LIMIT_MB_S,
                                                                      float("inf")):
             raise BackupError(f"The speed limit must be at least {MIN_SPEED_LIMIT_MB_S} MB/s, or empty for no limit.")
+        if not isinstance(self.skip_unreadable, bool):
+            raise BackupError("'skip_unreadable' must be true or false.")
         if not isinstance(self.tables, (list, tuple)):
             raise BackupError("Table options must be a list.")
         self.table_options()
@@ -1039,10 +1044,12 @@ class _BackupRun:
 
     def __init__(self, server: dict, dbname: str, opts: BackupOptions, progress, cancel):
         self.server, self.dbname, self.opts = server, dbname, opts
+        self.requested = opts   # as asked; `opts` may be reduced to what the login can read
         self.rep = _Reporter(progress)
         self.cancel = cancel
         self.throttle = _Throttle(opts.speed_limit_mb_s, cancel)
         self.locked: set[int] = set()
+        self.skipped: list[dict] = []
         self.rows = 0
         self.data_done = 0
 
@@ -1085,7 +1092,7 @@ class _BackupRun:
         self.rep.emit("phase", {"name": "done"})
         return {"file": path, "size": os.path.getsize(path), "mode": self.opts.mode,
                 "schemas": [s["name"] for s in cat.schemas], "objects": len(plan) - tables, "tables": tables,
-                "rows": self.rows, "duration_s": round(time.monotonic() - started, 3),
+                "rows": self.rows, "skipped": self.skipped, "duration_s": round(time.monotonic() - started, 3),
                 "server_version": version, "warnings": warnings, "partial": info.partial,
                 "partial_tables": info.tables, "not_valid_fks": info.not_valid_fks, "skipped_fks": info.skipped_fks,
                 "lock_timeout_s": self.opts.lock_timeout_s, "speed_limit_mb_s": self.opts.speed_limit_mb_s}
@@ -1133,13 +1140,15 @@ class _BackupRun:
         conn.read_only = True
         for setting in SESSION_SETTINGS + (self._lock_timeout_sql(),):
             conn.execute(setting)
-        relations = catalog.list_relations(conn, self.opts.schemas)
-        reads = read_set(relations, self.opts.mode, self.opts.table_options())
-        problems = check_permissions(conn, reads)
+        req = self.requested
+        access = resolve_unreadable(conn, req.schemas, req.mode, req.table_options(), req.skip_unreadable)
         conn.rollback()
-        if problems:
-            raise BackupBlockedError(problems)
-        return relations, reads
+        if access["problems"]:
+            raise BackupBlockedError(access["problems"])
+        self.skipped = access["skipped"]
+        if self.skipped:   # back up what can be read: the reduced options replace the user's
+            self.opts = replace(req, tables=[o.to_dict() for o in access["options"]])
+        return access["relations"], access["reads"]
 
     def _lock_tables(self, conn: psycopg.Connection, relations: list[dict]) -> None:
         self.locked = set()
@@ -1165,7 +1174,8 @@ class _BackupRun:
         new = [t for t in cat.tables if t["oid"] not in self.locked]
         if not new:
             return
-        rows = conn.execute("SELECT o FROM unnest(%s::oid[]) o WHERE has_table_privilege(o, 'SELECT')",
+        rows = conn.execute("SELECT c.oid FROM pg_class c WHERE c.oid = ANY(%s::oid[])"
+                            " AND has_table_privilege(c.oid, 'SELECT') AND has_schema_privilege(c.relnamespace, 'USAGE')",
                             ([t["oid"] for t in new],)).fetchall()
         readable = {r[0] for r in rows}
         for t in new:
@@ -1192,7 +1202,7 @@ class _BackupRun:
                 raise Cancelled("Cancelled by user") from e
             log.exception("catalog read failed")
             raise BackupError(f"Reading the catalog of {self.dbname} failed: {_message(e)}") from e
-        warnings = list(cat.unsupported)
+        warnings = skipped_warnings(self.skipped) + list(cat.unsupported)
         info = PartialInfo()
         plan = build_plan(cat, self.opts, warnings, info)
         for w in warnings:

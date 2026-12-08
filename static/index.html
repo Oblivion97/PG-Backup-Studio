@@ -1328,7 +1328,7 @@ const MODE_LABEL = { schema: 'schema only', data: 'data only', functions: 'funct
 function defaultBackup(sid, dbName, settings) {
   return { sid, db: dbName, schemasAll: null, schemas: null, mode: 'full', privileges: true, gzip: false,
     out_dir: (settings && settings.output_dir) || '~/pg_backups', filename: '', lock_timeout_s: 10, speed_limit_mb_s: '',
-    opts: new Map(), check: null, checkKey: null, checking: false, checkError: null, profileSavedAt: null,
+    skip_unreadable: false, opts: new Map(), check: null, checkKey: null, checking: false, checkError: null, profileSavedAt: null,
     filter: '', show: 'all', sort: 'size', page: 0, sel: new Set(), loaded: false };
 }
 
@@ -1377,6 +1377,7 @@ function applyProfile(b, profile) {
   if (o.out_dir) b.out_dir = o.out_dir;
   if (o.lock_timeout_s !== undefined && o.lock_timeout_s !== null) b.lock_timeout_s = o.lock_timeout_s;
   b.speed_limit_mb_s = o.speed_limit_mb_s || '';
+  b.skip_unreadable = !!o.skip_unreadable;
   b.schemas = new Set(o.schemas ? o.schemas.filter((s) => b.schemasAll.includes(s)) : b.schemasAll);
   for (const t of o.tables || []) b.opts.set(tkey(t.schema, t.table), { data: t.data, order_by: t.order_by || null, limit: t.limit || 1000 });
 }
@@ -1403,7 +1404,8 @@ function backupRequestOptions(b) {
     const [schema, table] = k.split('\u0000');
     tables.push(o.data === 'latest' ? { schema, table, data: 'latest', order_by: o.order_by, limit: Number(o.limit) } : { schema, table, data: o.data });
   }
-  return { schemas: allSchemas ? null : b.schemasAll.filter((s) => b.schemas.has(s)), mode: b.mode, tables: b.mode === 'functions' ? [] : tables };
+  return { schemas: allSchemas ? null : b.schemasAll.filter((s) => b.schemas.has(s)), mode: b.mode, tables: b.mode === 'functions' ? [] : tables,
+    skip_unreadable: b.mode !== 'functions' && b.skip_unreadable };
 }
 function checkKeyOf(b) { return JSON.stringify(backupRequestOptions(b)); }
 function checkIsStale(b) { return b.mode !== 'functions' && (!b.check || b.checkKey !== checkKeyOf(b)); }
@@ -1551,14 +1553,25 @@ function precheckCard(b) {
       sv.read_all_data ? el('span', { class: 'badge accent', text: 'pg_read_all_data' }) : null,
       sv.bypassrls ? el('span', { class: 'badge accent', text: 'BYPASSRLS' }) : null,
       el('span', { class: 'badge', text: `large = over ${fmt.num(c.thresholds.large_mb)} MB or ${fmt.num(c.thresholds.large_rows)} rows` })));
+    const skipped = c.skipped || [];
+    const setSkip = (on) => { b.skip_unreadable = on; refreshBackup(); runCheck(); };
+    if (skipped.length) {
+      body.appendChild(el('div', { class: 'alert warn' }, icon('lock'), el('div', { class: 'body' },
+        el('b', { text: `Backing up what ${sv.user} can read: ${fmt.plural(skipped.length, 'object')} saved without data` }),
+        'Everything is still saved as structure. Tables it cannot read get no rows, and sequences it cannot read keep their definition but not their current value. The backup is marked partial.',
+        el('div', { style: 'margin-top: 6px' }, skipped.slice(0, 8).map((x) => el('div', { class: 'mono', text: `${x.kind} ${x.qname}: ${x.reason}` })),
+          skipped.length > 8 ? el('div', { class: 'subtle', text: `and ${skipped.length - 8} more` }) : null),
+        el('div', { style: 'margin-top: 8px' }, el('button', { class: 'btn sm', type: 'button', disabled: b.checking, onclick: () => setSkip(false) }, 'Stop skipping: require full read access')))));
+    }
     if (c.problems.length) {
       body.appendChild(el('div', { class: 'alert danger' }, icon('lock'), el('div', { class: 'body' }, el('b', { text: `${fmt.plural(c.problems.length, 'permission problem')} block the backup` }),
-        'Exclude what cannot be read, or ask for the missing privileges. Read-only logins need CONNECT, USAGE on schemas and SELECT on tables and sequences.')));
+        'Exclude what cannot be read, or ask for the missing privileges. Read-only logins need CONNECT, USAGE on schemas and SELECT on tables and sequences.',
+        b.skip_unreadable ? null : el('div', { style: 'margin-top: 8px' }, el('button', { class: 'btn sm primary', type: 'button', disabled: b.checking, onclick: () => setSkip(true) }, 'Back up everything this login can read')))));
       body.appendChild(el('div', { class: 'stack', style: 'gap: 6px' }, c.problems.map((p) => el('div', { class: 'problem' },
         icon(p.kind === 'rls' ? 'shield' : 'lock'), el('div', { class: 'm', text: p.message }),
         p.fixes.includes('schema_only') ? el('button', { class: 'btn sm', type: 'button', onclick: () => { setOpt(b, p.schema, p.name, { data: 'schema' }); refreshBackup(); } }, 'Schema only') : null,
         p.fixes.includes('exclude_schema') ? el('button', { class: 'btn sm', type: 'button', onclick: () => { b.schemas.delete(p.schema); refreshBackup(); } }, 'Exclude schema') : null))));
-    } else {
+    } else if (!skipped.length) {
       body.appendChild(el('div', { class: 'alert ok' }, icon('check'), el('div', { class: 'body', text: 'Every selected table, sequence and schema can be read.' })));
     }
     if (c.locks && c.locks.length) {
@@ -1605,11 +1618,12 @@ function summaryCard(b) {
   const partial = [];
   for (const [k, o] of b.opts) if (o.data !== 'full') partial.push([k.replace('\u0000', '.'), o]);
   const isStale = checkIsStale(b);
+  const unreadable = c && !isStale ? (c.skipped || []) : [];
   const blockers = c ? c.problems.length + c.tables.filter((t) => t.option_error).length : 0;
   const start = el('button', { class: 'btn primary lg', type: 'button', style: 'width: 100%', disabled: b.checking || b.starting || !b.schemas.size }, icon('play'), 'Start backup');
   start.onclick = () => startBackup(start);
   const imp = c && c.impact;
-  const name = b.filename || `${b.db}_YYYYMMDD_HHMMSS${partial.length && b.mode !== 'schema' ? '_partial' : ''}.sql${b.gzip ? '.gz' : ''}`;
+  const name = b.filename || `${b.db}_YYYYMMDD_HHMMSS${(partial.length || unreadable.length) && b.mode !== 'schema' ? '_partial' : ''}.sql${b.gzip ? '.gz' : ''}`;
   return el('div', { class: 'card' },
     el('div', { class: 'card-h' }, el('h2', { text: 'Summary' })),
     el('div', { class: 'card-b stack' },
@@ -1625,6 +1639,8 @@ function summaryCard(b) {
         'The file name gets _partial. Foreign keys pointing at these tables are restored as NOT VALID.',
         el('div', { style: 'margin-top: 6px' }, partial.slice(0, 6).map(([n, o]) => el('div', { class: 'mono', text: `${n}: ${o.data === 'latest' ? 'latest ' + fmt.num(Number(o.limit)) : 'schema only'}` })),
           partial.length > 6 ? el('div', { class: 'subtle', text: `and ${partial.length - 6} more` }) : null))) : null,
+      unreadable.length ? el('div', { class: 'alert warn' }, icon('lock'), el('div', { class: 'body' },
+        el('b', { text: `Not readable: ${fmt.plural(unreadable.length, 'object')}` }), 'Saved as structure only, without rows or sequence values; see the pre-backup check.')) : null,
       imp && imp.largest && imp.largest.length ? el('div', null, el('div', { class: 'section-title', text: 'Largest tables' }),
         el('div', { class: 'summary-list' }, imp.largest.slice(0, 5).map((t) => el('div', { class: 'r' }, el('span', { class: 'mono', text: t.qname, title: t.qname, style: 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap' }), el('span', { text: fmt.bytes(t.size) }))))) : null),
     el('div', { class: 'card-f', style: 'flex-direction: column; align-items: stretch' }, start,
@@ -1650,7 +1666,8 @@ async function startBackup(btn) {
     const req = backupRequestOptions(b);
     const num = (v) => (v === '' || v === null || v === undefined ? null : Number(v));
     const options = { mode: req.mode, schemas: req.schemas, tables: req.tables, privileges: b.privileges, gzip: b.gzip, out_dir: b.out_dir,
-      filename: b.filename || null, lock_timeout_s: num(b.lock_timeout_s), speed_limit_mb_s: num(b.speed_limit_mb_s) };
+      filename: b.filename || null, lock_timeout_s: num(b.lock_timeout_s), speed_limit_mb_s: num(b.speed_limit_mb_s),
+      skip_unreadable: req.skip_unreadable };
     const res = await api('POST', '/api/backup', { server_id: b.sid, database: b.db, options });
     toast(fnMode ? `Backup of the functions of ${b.db} started.` : `Backup of ${b.db} started.`, 'ok');
     state.openJob = res.job_id;

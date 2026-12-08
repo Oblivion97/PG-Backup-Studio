@@ -203,6 +203,43 @@ def test_partial_grants_every_missing_item_listed_once(env, server, fx, tmp_path
         assert c.execute("SELECT count(*) FROM app.customers").fetchone()[0] == 50
 
 
+def test_skip_unreadable_backs_up_what_the_login_can_read(env, server, fx, tmp_path):
+    """skip_unreadable: no blocking; unreadable tables become Schema only, unreadable sequences lose
+    their value, a schema without USAGE keeps its structure; the file restores without errors."""
+    role, pw = env.role("skip12")
+    _grant_12_style(fx, role)
+    with connect(fx) as c:
+        c.execute(f'REVOKE USAGE ON SCHEMA audit FROM "{role}"')
+        c.execute(f'REVOKE SELECT ON app.notes FROM "{role}"')
+        c.execute(f'REVOKE SELECT ON app.ticket_seq FROM "{role}"')
+    srv = dict(server, user=role, password=pw)
+    assert run_precheck(srv, fx)["blocking"]
+    pre = run_precheck(srv, fx, skip_unreadable=True)
+    assert pre["problems"] == [] and not pre["blocking"] and pre["skip_unreadable"]
+    got = sorted((s["kind"], s["qname"]) for s in pre["skipped"])
+    assert got == sorted([("schema", "audit"), ("table", "app.notes"), ("table", "app.secrets"),
+                          ("table", "audit.log"), ("sequence", "app.ticket_seq"), ("sequence", "audit.log_id_seq")])
+    tables = {t["qname"]: t for t in pre["tables"]}
+    assert tables["app.notes"]["unreadable"] and tables["app.notes"]["option"]["data"] == "full"
+    assert not tables["app.customers"]["unreadable"]
+    with pytest.raises(BackupBlockedError):
+        run_backup(srv, fx, {"out_dir": str(tmp_path / "blocked")})
+    res = run_backup(srv, fx, {"out_dir": str(tmp_path), "skip_unreadable": True})
+    assert res["partial"] and "_partial" in res["file"]
+    assert sorted((s["kind"], s["qname"]) for s in res["skipped"]) == got
+    assert sum("Not readable by this login" in w for w in res["warnings"]) == len(got)
+    target = env.db("skip12_restore")
+    rr = run_restore(server, target, res["file"])
+    assert rr["status"] == "ok" and rr["error_count"] == 0, rr["errors"]
+    assert schema_lines(target) == schema_lines(fx)
+    with connect(target) as c:
+        for t in ("app.notes", "app.secrets", "audit.log"):
+            assert c.execute(f"SELECT count(*) FROM {t}").fetchone()[0] == 0
+        assert c.execute("SELECT count(*) FROM app.customers").fetchone()[0] == 50
+    with pytest.raises(BackupError, match="skip_unreadable"):
+        run_backup(srv, fx, {"out_dir": str(tmp_path), "skip_unreadable": "yes"})
+
+
 def test_schema_mode_needs_no_privileges(env, server, analyzed, tmp_path):
     nobody, pw = env.role("nobody")  # only the default CONNECT/PUBLIC rights
     srv = dict(server, user=nobody, password=pw)

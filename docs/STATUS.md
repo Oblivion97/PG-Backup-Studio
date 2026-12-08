@@ -99,6 +99,12 @@ restore-as-is), TCP keepalives so a dropped network fails a job within ~90 s ins
 file dialogs in browser mode (`native_dialogs.py`), including Browse… for Restore → File on this PC. A new default backup folder in Settings now replaces the folder
 each database remembered. Decision 014.
 
+**Added 2026-12-07 (user request), v0.16.0:** Backup → "Back up everything this login can read". Permission
+problems no longer have to block: tables the login cannot read (no SELECT, row-level security, or a schema without
+USAGE) are saved as structure only, unreadable sequences without their value; everything else is backed up in full,
+the file is marked partial and each reduced object is a warning. Option `skip_unreadable` (check API, backup options,
+saved per database); `precheck.resolve_unreadable`.
+
 **Fixed 2026-12-01 (user report), v0.15.1:** Admin → Overview failed with "… is not a sequence" on some servers
 (the planner ran the sequence check on an index); the check is now guarded. Decision 016.
 
