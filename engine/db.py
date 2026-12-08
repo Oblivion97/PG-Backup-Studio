@@ -59,6 +59,18 @@ def connect(server: dict, dbname: str | None = None, *, autocommit: bool = False
         raise EngineError(f"Could not connect to {host}:{port}, database {db!r}: {_reason(e)}") from e
 
 
+def no_session_timeouts(conn: psycopg.Connection) -> None:
+    """Turn off the server timeouts that would end a long or paused job's session (decision 017).
+
+    A paused restore sits idle between statements (idle_session_timeout, PostgreSQL 14+), idle in a transaction
+    (idle_in_transaction_session_timeout) or in the middle of a COPY (statement_timeout). Session-level only.
+    """
+    conn.execute("SET statement_timeout = 0")
+    conn.execute("SET idle_in_transaction_session_timeout = 0")
+    if conn.info.server_version >= 140000:
+        conn.execute("SET idle_session_timeout = 0")
+
+
 def _reason(e: Exception) -> str:
     """Short reason from a libpq connection error (drops the per-address prefixes)."""
     text = " ".join(str(e).split())

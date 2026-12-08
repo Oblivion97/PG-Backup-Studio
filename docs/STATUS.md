@@ -105,6 +105,12 @@ USAGE) are saved as structure only, unreadable sequences without their value; ev
 the file is marked partial and each reduced object is a warning. Option `skip_unreadable` (check API, backup options,
 saved per database); `precheck.resolve_unreadable`.
 
+**Added 2026-12-08 (user request), v0.17.0:** Pause / Resume for running backups and restores, taking effect only
+between components ("will pause after X", Cancel pause). A checklist of finished components so a halted backup or
+restore (network, PC shutdown, app closed) can be resumed: a restore's unfinished component is rolled back by the
+server, a backup's `.part` file is cut back to its last checkpoint. New tab icon and launch splash screen.
+Decisions 017 and 018.
+
 **Fixed 2026-12-01 (user report), v0.15.1:** Admin → Overview failed with "… is not a sequence" on some servers
 (the planner ran the sequence check on an index); the check is now guarded. Decision 016.
 

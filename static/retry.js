@@ -1,4 +1,5 @@
-/* PG Backup Studio: retry a failed, cancelled or interrupted backup or restore (decision 014).
+/* PG Backup Studio: retry a failed, cancelled or interrupted backup or restore (decision 014), or resume it from its
+ * checklist of finished components (decision 018).
  * Used by the Activity cards and the History rows of the main script (el, icon, api, toast, toastError, modal, busy,
  * pollJobs, go, enc, state); nothing runs at load time. */
 'use strict';
@@ -25,13 +26,54 @@ function retryButton(x, fromHistory) {
   return b;
 }
 
+/** Resume button: continue a halted backup / restore after its last finished component; null when it has no checklist.
+ * `x.resume` = {done, label} from the server (History entry or job snapshot). */
+function resumeButton(x, fromHistory) {
+  if (!x.resume || !RETRY_STATUSES.includes(x.status)) return null;
+  const title = `Resume: continue ${resumeWhere(x)}`;
+  const b = el('button', { class: 'btn sm primary' + (fromHistory ? ' icon-only' : ''), type: 'button', title, 'aria-label': title },
+    icon('play'), fromHistory ? null : 'Resume');
+  b.onclick = (e) => { e.stopPropagation(); resumeJob(x, b); };
+  return b;
+}
+
+function resumeWhere(x) {
+  const r = x.resume || {};
+  return r.label ? `after ${r.label} (${fmt.plural(r.done, x.kind === 'backup' ? 'object' : 'component')} done)` : 'from the start of the file';
+}
+
+async function resumeJob(x, btn) {
+  const r = x.resume || {};
+  const yes = await confirmBox({ title: `Resume the ${x.kind} of ${x.database}?`, confirmLabel: `Resume ${x.kind}`,
+    message: x.kind === 'restore'
+      ? `It goes on in ${x.database} as it is, ${resumeWhere(x)}. The component that was in progress when it halted was rolled back by the server, so it is restored again from its start; the finished ones are skipped.`
+        + (r.uncertain ? ' The server is asked whether the last group of components was committed.' : '')
+      : `The unfinished file is cut back to its last checkpoint (${resumeWhere(x)}), which drops the part that may be incomplete, and the backup goes on from there. The objects after that point are read as the database is now, so the file is not one single point in time.` });
+  if (!yes) return;
+  if (btn) busy(btn, true, 'Starting…');
+  try {
+    const res = await api('POST', `/api/history/${enc(x.id)}/resume`, { server_id: x.server && x.server.id });
+    toast(`${x.kind === 'backup' ? 'Backup of' : 'Restore into'} ${x.database} resumed.`, 'ok');
+    state.openJob = res.job_id;
+    if (x.kind === 'restore' && x.server) delete state.dbs[x.server.id];
+    state.history = null;
+    await pollJobs();
+    go(`#/activity/${enc(res.job_id)}`);
+  } catch (e) {
+    toastError(e, 'Not resumed');
+  } finally {
+    if (btn && btn.isConnected) busy(btn, false);
+  }
+}
+
 /** Shown under a failed job whose error looks like a lost connection. */
 function networkHint(j) {
   if (!canRetry(j) || !looksLikeNetwork(j)) return null;
   return el('div', { class: 'alert warn' }, icon('alert'), el('div', { class: 'body' },
     el('b', { text: j.status === 'interrupted' ? 'The app ended during this job' : 'The connection to the server was lost' }),
-    `Check the network or VPN, then press Retry to start the ${j.kind} again with the same settings.`,
-    j.kind === 'backup' ? ' A new backup file is written; the unfinished one was removed.' : ''));
+    j.resume ? `Check the network or VPN, then press Resume to continue ${resumeWhere(j)}, or Retry to start again from the beginning.`
+      : `Check the network or VPN, then press Retry to start the ${j.kind} again with the same settings.`,
+    j.kind === 'backup' && !j.resume ? ' A new backup file is written; the unfinished one was removed.' : ''));
 }
 
 async function retryJob(x, btn) {

@@ -24,7 +24,7 @@ import psycopg
 from . import catalog
 from .backup import (_UNSAFE_FILENAME, BackupOptions, Catalog, _BackupRun, _message, _PlanBuilder, _Reporter)
 from .db import cancel_on_event, connect, require_supported
-from .util import BackupError, Cancelled, EngineError, check_cancel
+from .util import BackupError, Cancelled, EngineError, check_cancel, pause_point
 
 log = logging.getLogger(__name__)
 
@@ -138,7 +138,7 @@ def run_function_export(server: dict, dbname: str, options: BackupOptions | dict
             builder = _PlanBuilder(cat, opts)
             written, total = [], 0
             for f in sorted(cat.functions, key=lambda f: names[f["oid"]].lower()):
-                check_cancel(cancel)
+                pause_point(cancel)   # between two function files
                 kind = "PROCEDURE" if f["kind"] == "p" else "FUNCTION"
                 data = (_file_header(dbname, conn, f, kind) + builder._function_sql(f, kind)).encode("utf-8")
                 with open(os.path.join(part, names[f["oid"]]), "xb") as out:

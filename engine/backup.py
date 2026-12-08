@@ -12,6 +12,7 @@ on failure or cancel. Nothing is written to the source database.
 from __future__ import annotations
 
 import gzip
+import hashlib
 import logging
 import os
 import re
@@ -27,11 +28,12 @@ from psycopg import errors, sql
 
 from . import catalog
 from .catalog import Catalog
+from .checkpoint import Checkpoint, labels_digest
 from .db import cancel_on_event, connect, require_supported
 from .precheck import (TableOption, display_ident, options_by_root, parse_table_options, resolve_unreadable,
                        scaled_estimate, skipped_warnings)
 from .util import (BackupBlockedError, BackupError, Cancelled, CycleError, EngineError, LockTimeoutError,
-                   check_cancel, ident, lit, qname, stmt, topo_sort)
+                   check_cancel, ident, lit, pause_point, qname, stmt, topo_sort)
 
 log = logging.getLogger(__name__)
 
@@ -40,6 +42,7 @@ WRITE_BATCH_BYTES = 256 * 1024
 PROGRESS_INTERVAL = 0.25
 MODES = ("full", "schema", "data", "functions")
 MAX_LOCK_TIMEOUT_S = 3600
+CHECKPOINT_SECONDS = 1.0   # backup checklist: after every table, else at most this often (decision 018)
 MIN_SPEED_LIMIT_MB_S = 0.1
 _FK_ALREADY_RELAXED = re.compile(r"\sNOT (?:VALID|ENFORCED)$")
 
@@ -894,15 +897,39 @@ def build_plan(cat: Catalog, opts: BackupOptions | dict | None, warnings: list[s
 # ---------------------------------------------------------------- run_backup
 
 class _Output:
-    """Binary output file, optionally gzip-compressed; `size` is the on-disk byte count."""
+    """Binary output file, optionally gzip-compressed; `size` is the on-disk byte count.
 
-    def __init__(self, path: str, compress: bool):
-        self.raw = open(path, "wb")
-        self.stream = (gzip.GzipFile(filename="", mode="wb", fileobj=self.raw, compresslevel=6)
-                       if compress else self.raw)
+    `checkpoint()` makes everything written so far durable and returns the file size at that point: a gzip
+    member is ended there, so the file cut back to that size is still a complete gzip file (concatenated members
+    are one valid gzip stream). `resume_at` reopens an existing `.part` file, cuts it to that size and appends
+    (decision 018).
+    """
+
+    def __init__(self, path: str, compress: bool, resume_at: int | None = None):
+        if resume_at is None:
+            self.raw = open(path, "wb")
+        else:
+            self.raw = open(path, "r+b")
+            self.raw.truncate(resume_at)
+            self.raw.seek(resume_at)
+        self.compress = compress
+        self.stream = self._member() if compress else self.raw
+
+    def _member(self):
+        return gzip.GzipFile(filename="", mode="wb", fileobj=self.raw, compresslevel=6)
 
     def write(self, data: bytes | bytearray | str) -> None:
         self.stream.write(data.encode("utf-8") if isinstance(data, str) else data)
+
+    def checkpoint(self) -> int:
+        if self.compress:
+            self.stream.close()          # ends the member; the raw file stays open
+        self.raw.flush()
+        os.fsync(self.raw.fileno())
+        offset = self.raw.tell()
+        if self.compress:
+            self.stream = self._member()   # writes the next member's header: after the checkpoint offset
+        return offset
 
     @property
     def size(self) -> int:
@@ -1042,8 +1069,12 @@ class _Throttle:
 class _BackupRun:
     """One backup: snapshot connection, locks, plan, output file and counters."""
 
-    def __init__(self, server: dict, dbname: str, opts: BackupOptions, progress, cancel):
+    def __init__(self, server: dict, dbname: str, opts: BackupOptions, progress, cancel,
+                 checkpoint: Checkpoint | None = None):
         self.server, self.dbname, self.opts = server, dbname, opts
+        self.ckpt = checkpoint
+        self.resume = checkpoint.data if checkpoint is not None and checkpoint.data.get("kind") == "backup" else None
+        self.keep_part = False   # a halted backup keeps its .part file for a resume
         self.requested = opts   # as asked; `opts` may be reduced to what the login can read
         self.rep = _Reporter(progress)
         self.cancel = cancel
@@ -1063,8 +1094,12 @@ class _BackupRun:
                 self.rep.emit("phase", {"name": "catalog"})
                 skipped = self._lock_snapshot(conn)
                 cat, plan, warnings, info = self._plan(conn, version, skipped)
-                path = _target_path(self.opts, self.dbname, info.partial)
-                part = path + ".part"
+                if self.resume:
+                    path, part = self._resume_target(plan)
+                    warnings = warnings + [self._resumed_warning(plan)]
+                else:
+                    path = _target_path(self.opts, self.dbname, info.partial)
+                    part = path + ".part"
                 self.rep.emit("file", {"path": path, "part": part})
                 self._write(conn, part, plan, self._header(conn, cat, warnings, info))
             check_cancel(self.cancel)
@@ -1072,10 +1107,13 @@ class _BackupRun:
             os.replace(part, path)
             part = None
         except Cancelled:
+            self._keep_for_resume(cancelled=True)
             raise
         except Exception as e:
             if self.cancel is not None and self.cancel.is_set():
+                self._keep_for_resume(cancelled=True)
                 raise Cancelled("Cancelled by user") from e
+            self._keep_for_resume(cancelled=False)
             if isinstance(e, EngineError):
                 raise
             log.exception("backup failed")
@@ -1086,7 +1124,7 @@ class _BackupRun:
             raise
         finally:
             conn.close()
-            if part and os.path.exists(part):
+            if part and os.path.exists(part) and not self.keep_part:
                 os.remove(part)
         tables = sum(1 for i in plan if i.copy)
         self.rep.emit("phase", {"name": "done"})
@@ -1095,7 +1133,47 @@ class _BackupRun:
                 "rows": self.rows, "skipped": self.skipped, "duration_s": round(time.monotonic() - started, 3),
                 "server_version": version, "warnings": warnings, "partial": info.partial,
                 "partial_tables": info.tables, "not_valid_fks": info.not_valid_fks, "skipped_fks": info.skipped_fks,
-                "lock_timeout_s": self.opts.lock_timeout_s, "speed_limit_mb_s": self.opts.speed_limit_mb_s}
+                "lock_timeout_s": self.opts.lock_timeout_s, "speed_limit_mb_s": self.opts.speed_limit_mb_s,
+                "resumed": bool(self.resume)}
+
+    # -------------------------------------------------- checklist (decision 018)
+
+    def _keep_for_resume(self, cancelled: bool) -> None:
+        """Keep the .part file when the job halted (failure, app closed); a Cancel by the user discards it."""
+        has = self.ckpt is not None and self.ckpt.data.get("kind") == "backup" and self.ckpt.data.get("offset")
+        by_user = cancelled and not getattr(self.cancel, "keep_progress", False)
+        self.keep_part = bool(has) and not by_user
+
+    def _resume_target(self, plan: list[PlanItem]) -> tuple[str, str]:
+        r = self.resume
+        path, part, items = r.get("file"), r.get("part"), int(r.get("items") or 0)
+        if not (isinstance(part, str) and os.path.isfile(part)):
+            raise BackupError("The unfinished backup file of the halted backup is gone, so it cannot be resumed. "
+                              "Use Retry to start a new backup.")
+        if os.path.getsize(part) < int(r.get("offset") or 0) or bool(r.get("gzip")) != bool(self.opts.gzip):
+            raise BackupError("The unfinished backup file does not match its checklist, so it cannot be resumed. "
+                              "Use Retry to start a new backup.")
+        if items > len(plan) or labels_digest((i.label_kind, _one_line(i.label_name)) for i in plan[:items]) != r.get("labels"):
+            raise BackupError("Objects were added, removed or renamed in the database before the point where the "
+                              "backup halted, so it cannot be resumed. Use Retry to start a new backup.")
+        return path, part
+
+    def _resumed_warning(self, plan: list[PlanItem]) -> str:
+        items = int(self.resume.get("items") or 0)
+        after = _one_line(plan[items - 1].label_name) if items else "the header"
+        return (f"This backup was resumed after {after}: the objects after it were read in a later snapshot "
+                f"({datetime.now():%Y-%m-%d %H:%M:%S}), so the file is not one single point in time.")
+
+    def _save_checkpoint(self, out: _Output, path: str, part: str, items: int, digest, done: int) -> None:
+        offset = out.checkpoint()
+        if self.ckpt is not None:
+            data = self.ckpt.data if self.resume else {}
+            data.update(kind="backup", file=path, part=part, gzip=bool(self.opts.gzip), items=items, offset=offset,
+                        labels=digest.copy().hexdigest(), rows=self.rows, objects_done=done,
+                        tables_done=self.tables_done, data_done=self.data_done, label=self.last_label)
+            self.ckpt.save(data)
+        self._last_ckpt = time.monotonic()
+        self.rep.emit("checkpoint", {"done": items, "label": self.last_label})
 
     def _header(self, conn, cat: Catalog, warnings: list[str], info: PartialInfo) -> str:
         return _header(self.dbname, conn, self.opts, [s["name"] for s in cat.schemas], warnings, info)
@@ -1214,22 +1292,48 @@ class _BackupRun:
         return cat, plan, warnings, info
 
     def _write(self, conn, part: str, plan: list[PlanItem], header: str) -> None:
-        out = _Output(part, self.opts.gzip)
+        """Write the file item by item. Each item is one component of the checklist (decision 018): after every
+        table, and at most every CHECKPOINT_SECONDS otherwise, the file is made durable and the checklist saved.
+        A resume cuts the `.part` file back to the last checkpoint and skips the items before it."""
+        path = part[:-len(".part")]
+        r = self.resume
+        start = int(r.get("items") or 0) if r else 0
+        out = _Output(part, self.opts.gzip, resume_at=int(r["offset"]) if r else None)
+        digest = hashlib.sha256()
+        self.last_label = r.get("label") if r else None
+        self.tables_done = int(r.get("tables_done") or 0) if r else 0
+        done = int(r.get("objects_done") or 0) if r else 0
         try:
-            out.write(header)
+            if r:
+                self.rows, self.data_done = int(r.get("rows") or 0), int(r.get("data_done") or 0)
+                digest = _digest_of(plan[:start])
+                out.write(f"\n-- Resumed {datetime.now():%Y-%m-%d %H:%M:%S}: the objects below were read in a "
+                          f"new snapshot\n")
+                self.rep.emit("resume", {"objects_done": done, "tables_done": self.tables_done, "rows": self.rows,
+                                         "data_done": self.data_done, "items": start})
+            else:
+                out.write(header)
             self.rep.emit("phase", {"name": "write"})
-            done = 0
-            for item in plan:
-                check_cancel(self.cancel)
+            self._save_checkpoint(out, path, part, start, digest, done)
+            for index in range(start, len(plan)):
+                item = plan[index]
+                pause_point(self.cancel)   # between two objects / tables only: a pause never splits a table
                 name = _one_line(item.label_name)
                 out.write(f"\n-- Type: {item.label_kind}; Name: {name}\n")
                 if item.copy:
                     self._copy(conn, out, item.copy)
+                    self.tables_done += 1
+                    self.data_done += item.copy.size
                 else:
                     out.write(item.sql)
                     done += 1
                     self.rep.emit("object", {"kind": item.label_kind, "name": name, "objects_done": done,
                                              "bytes_written": out.size})
+                digest.update(f"{item.label_kind}\x1f{name}\x1e".encode("utf-8"))
+                self.last_label = name
+                if (item.copy or getattr(self.cancel, "pause_requested", False)
+                        or time.monotonic() - self._last_ckpt >= CHECKPOINT_SECONDS):
+                    self._save_checkpoint(out, path, part, index + 1, digest, done)
         finally:
             out.close()
 
@@ -1284,19 +1388,31 @@ def _message(e: psycopg.Error) -> str:
     return (diag.message_primary if diag else None) or " ".join(str(e).split()) or type(e).__name__
 
 
+def _digest_of(items: list[PlanItem]):
+    h = hashlib.sha256()
+    for i in items:
+        h.update(f"{i.label_kind}\x1f{_one_line(i.label_name)}\x1e".encode("utf-8"))
+    return h
+
+
 def run_backup(server: dict, dbname: str, options: BackupOptions | dict | None = None,
                progress: Callable[[str, dict], None] | None = None,
-               cancel: threading.Event | None = None) -> dict:
+               cancel: threading.Event | None = None, checkpoint: Checkpoint | None = None) -> dict:
     """Back up one database into a single file; returns the result dict (ARCHITECTURE 8.1, 9.6).
     Mode `functions` writes one file per function into a folder instead (`engine/functions.py`).
 
     Raises `Cancelled` when `cancel` is set (also during a lock wait), `BackupBlockedError` when
     the login cannot read everything, `LockTimeoutError` when a table stays locked, and
-    `BackupError`/`EngineError` with a clear message on other failures; the `.part` file is
-    removed in every case.
+    `BackupError`/`EngineError` with a clear message on other failures.
+
+    `checkpoint` (decision 018): the job's checklist. When the backup halts (failure, app closed) the `.part` file
+    is kept with the checklist, otherwise it is removed. Holding an earlier attempt's checklist, the backup resumes:
+    it cuts that `.part` file back to the last checkpoint and continues with the next object.
     """
+    if checkpoint is not None and not checkpoint.data:
+        checkpoint.load()
     opts = BackupOptions.from_value(options)
     if opts.mode == "functions":
         from .functions import run_function_export   # imports this module
         return run_function_export(server, dbname, opts, progress, cancel)
-    return _BackupRun(server, dbname, opts, progress, cancel).run()
+    return _BackupRun(server, dbname, opts, progress, cancel, checkpoint).run()

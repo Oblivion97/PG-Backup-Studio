@@ -114,6 +114,13 @@ address to open. Data is kept in `~/.config/PG Backup Studio`.
   cancel, nothing there changes. Progress is in Activity, the result in History.
 
 **When a backup or restore stops**
+- **Pause** / **Resume** (Activity) a running backup or restore. It pauses only between two tables or components,
+  never inside one: the card says "will pause after <name>", and **Cancel pause** withdraws it until then. A paused
+  backup keeps its snapshot and read locks.
+- **Checklist and Resume after a halt.** Backups and restores keep a checklist of finished components. When one
+  halts (network, PC shutdown, app closed), **Resume** (Activity and History) continues from there. A restore's
+  unfinished component is rolled back by PostgreSQL and restored again. A backup's unfinished `.part` file is cut
+  back to its last checkpoint. A resumed backup is read in two snapshots (the result says so).
 - A lost network connection is noticed within about 90 seconds; the job fails instead of waiting forever.
 - Failed, cancelled and interrupted backups and restores have a **Retry** button (Activity and History) that starts
   them again with the same settings, also after the app was closed. A restore retry asks whether to drop and
