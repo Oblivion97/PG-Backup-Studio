@@ -105,6 +105,10 @@ USAGE) are saved as structure only, unreadable sequences without their value; ev
 the file is marked partial and each reduced object is a warning. Option `skip_unreadable` (check API, backup options,
 saved per database); `precheck.resolve_unreadable`.
 
+**Added 2026-12-09 (user request), v0.18.0:** The backup table list has a page-size dropdown (10, 25, 50, 100, 200, 500,
+1000; default 100, remembered per browser), filters for Full only / Latest N only / Schema only, and a selection
+summary: a count per data option (click to filter) and the table names under each option.
+
 **Added 2026-12-08 (user request), v0.17.0:** Pause / Resume for running backups and restores, taking effect only
 between components ("will pause after X", Cancel pause). A checklist of finished components so a halted backup or
 restore (network, PC shutdown, app closed) can be resumed: a restore's unfinished component is rolled back by the
