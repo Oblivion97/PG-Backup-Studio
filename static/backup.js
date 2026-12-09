@@ -9,7 +9,22 @@ function setOpt(b, schema, table, patch) {
   b.opts.set(k, Object.assign({ data: 'full', order_by: null, limit: 1000 }, b.opts.get(k) || {}, patch));
 }
 
-const TABLE_PAGE = 100;
+const PAGE_SIZES = [10, 25, 50, 100, 200, 500, 1000];
+const DEFAULT_PAGE_SIZE = 100;
+const DATA_OPTIONS = [['full', 'Full'], ['latest', 'Latest N'], ['schema', 'Schema only']];
+// Which tables the list shows: [value, label, test(table, data option the backup will use)].
+const SHOW_FILTERS = [
+  ['all', 'All tables', () => true],
+  ['large', 'Large tables', (t) => t.large],
+  ['changed', 'Not full', (t, data) => data !== 'full'],
+  ['full', 'Full only', (t, data) => data === 'full'],
+  ['latest', 'Latest N only', (t, data) => data === 'latest'],
+  ['schema', 'Schema only', (t, data) => data === 'schema'],
+];
+function pageSize() {
+  const n = Number(store('tablePageSize'));
+  return PAGE_SIZES.includes(n) ? n : DEFAULT_PAGE_SIZE;
+}
 const SIZE_UNITS = [['GB', 2 ** 30], ['MB', 2 ** 20], ['KB', 2 ** 10]];
 
 // Smallest "round" size >= bytes: 1, 1.5, 2, 2.5, 3, 4, 5, 6, 7.5 × a power of ten, in KB, MB or GB (130 MB → 150 MB).
@@ -52,9 +67,15 @@ function tablesCard(b) {
   if (!b.view) b.view = store('tableView') === 'grid' ? 'grid' : 'list';
   const schemaMode = b.mode === 'schema';
   const optOf = (t) => b.opts.get(tkey(t.schema, t.name)) || { data: 'full' };
+  const dataOf = (t) => schemaMode ? 'schema' : optOf(t).data;   // what the backup will really do with the table
+  if (!SHOW_FILTERS.some(([v]) => v === b.show)) b.show = 'all';
+  const showTest = SHOW_FILTERS.find(([v]) => v === b.show)[2];
+  const perPage = pageSize();
   const filter = el('input', { class: 'input sm', placeholder: 'Filter tables', value: b.filter, 'data-filter': '1', 'aria-label': 'Filter tables' });
   const show = el('select', { class: 'input sm', style: 'width: auto', 'aria-label': 'Which tables to show' },
-    [['all', 'All tables'], ['large', 'Large tables'], ['changed', 'Not full']].map(([v, t]) => el('option', { value: v, selected: b.show === v }, t)));
+    SHOW_FILTERS.map(([v, t]) => el('option', { value: v, selected: b.show === v }, t)));
+  const sizeSel = el('select', { class: 'input sm', style: 'width: auto', 'aria-label': 'Tables per page' },
+    PAGE_SIZES.map((n) => el('option', { value: String(n), selected: n === perPage }, String(n))));
   const sort = el('select', { class: 'input sm', style: 'width: auto', 'aria-label': 'Sort tables' },
     [['size', 'Largest first'], ['name', 'By name']].map(([v, t]) => el('option', { value: v, selected: b.sort === v }, t)));
   const viewSeg = el('div', { class: 'seg sm', role: 'group', 'aria-label': 'View' });
@@ -94,7 +115,8 @@ function tablesCard(b) {
     el('button', { type: 'button', class: b.view === v ? 'on' : '', 'aria-pressed': String(b.view === v),
       onclick: () => { if (b.view === v) return; b.view = v; store('tableView', v); b.page = 0; b.tScroll = 0; scroller.scrollTop = 0; drawViewSeg(); draw(); } }, label)));
   const emptyText = () => b.show === 'large' ? 'No large tables. Choose "All tables" to see every table.'
-    : b.show === 'changed' ? 'Every table is backed up in full.' : 'No table matches the filter.';
+    : b.show === 'changed' ? 'Every table is backed up in full.'
+    : b.show !== 'all' ? 'No table has this option. Choose "All tables" to see every table.' : 'No table matches the filter.';
 
   const listBody = () => {
     const tbody = el('tbody', null, shown.map((t) => tableRow(b, t, schemaMode, draw)));
@@ -139,20 +161,21 @@ function tablesCard(b) {
       : (x, y) => (y.large - x.large) || (y.size - x.size) || x.qname.localeCompare(y.qname);
     // grid: largest size range first, then the chosen order inside each range
     const order = b.view === 'grid' ? (x, y) => (rangeIndex(y.size, bounds) - rangeIndex(x.size, bounds)) || bySort(x, y) : bySort;
-    matched = c.tables.filter((t) => (b.show !== 'large' || t.large) && (b.show !== 'changed' || optOf(t).data !== 'full') && (!q || t.qname.toLowerCase().includes(q))).sort(order);
-    const pages = Math.max(1, Math.ceil(matched.length / TABLE_PAGE));
+    matched = c.tables.filter((t) => showTest(t, dataOf(t)) && (!q || t.qname.toLowerCase().includes(q))).sort(order);
+    const pages = Math.max(1, Math.ceil(matched.length / perPage));
     b.page = Math.min(Math.max(0, b.page), pages - 1);
-    shown = matched.slice(b.page * TABLE_PAGE, (b.page + 1) * TABLE_PAGE);
+    shown = matched.slice(b.page * perPage, (b.page + 1) * perPage);
     const top = scroller.scrollTop;
     clear(scroller, b.view === 'grid' ? gridBody() : listBody());
     scroller.scrollTop = top;
     const onPage = shown.filter((t) => b.sel.has(tkey(t.schema, t.name))).length;
     all.checked = shown.length > 0 && onPage === shown.length;
     all.indeterminate = onPage > 0 && onPage < shown.length;
-    const from = matched.length ? b.page * TABLE_PAGE + 1 : 0;
+    const from = matched.length ? b.page * perPage + 1 : 0;
     const turn = (d) => { b.page += d; scroller.scrollTop = 0; draw(); };
     clear(pager,
-      el('span', { class: 'subtle', text: `${fmt.num(from)}–${fmt.num(b.page * TABLE_PAGE + shown.length)} of ${fmt.num(matched.length)} tables${matched.length < c.tables.length ? ` (${fmt.num(c.tables.length)} in total)` : ''}` }),
+      el('span', { class: 'subtle', text: 'Show' }), sizeSel, el('span', { class: 'subtle', text: 'per page' }),
+      el('span', { class: 'subtle', text: `${fmt.num(from)}–${fmt.num(b.page * perPage + shown.length)} of ${fmt.num(matched.length)} tables${matched.length < c.tables.length ? ` (${fmt.num(c.tables.length)} in total)` : ''}` }),
       el('div', { class: 'grow' }),
       pages > 1 ? el('button', { class: 'btn sm', type: 'button', disabled: b.page === 0, onclick: () => turn(-1) }, 'Previous') : null,
       pages > 1 ? el('span', { class: 'subtle', text: `Page ${b.page + 1} of ${pages}` }) : null,
@@ -160,16 +183,45 @@ function tablesCard(b) {
     drawBulk();
   };
   filter.addEventListener('input', () => { b.filter = filter.value; b.page = 0; draw(); });
-  show.addEventListener('change', () => { b.show = show.value; b.page = 0; draw(); });
+  show.addEventListener('change', () => { b.show = show.value; b.page = 0; refreshBackup(); });   // the summary chips follow it
   sort.addEventListener('change', () => { b.sort = sort.value; b.page = 0; draw(); });
+  sizeSel.addEventListener('change', () => { store('tablePageSize', sizeSel.value); b.page = 0; b.tScroll = 0; scroller.scrollTop = 0; refreshBackup(); });
   all.addEventListener('change', () => { for (const t of shown) { const k = tkey(t.schema, t.name); if (all.checked) b.sel.add(k); else b.sel.delete(k); } draw(); });
   drawViewSeg();
   draw();
   card.append(
     el('div', { class: 'toolbar' }, el('div', { class: 'search' }, icon('search'), filter), show, sort, viewSeg, el('div', { class: 'grow' }),
       schemaMode ? el('span', { class: 'badge', text: 'Schema-only mode: no rows are copied' }) : null),
-    bulk, scroller, pager);
+    selectionSummary(b, c.tables, dataOf), bulk, scroller, pager);
   return card;
+}
+
+// Which tables get each data option (Full / Latest N / Schema only): counts that filter the list when clicked, and the
+// table names under each option. The open/closed state is kept on b so redraws keep it.
+function selectionSummary(b, tables, dataOf) {
+  const groups = new Map(DATA_OPTIONS.map(([v]) => [v, []]));
+  for (const t of tables) (groups.get(dataOf(t)) || groups.get('full')).push(t);
+  const pickShow = (v) => { b.show = b.show === v ? 'all' : v; b.page = 0; b.tScroll = 0; refreshBackup(); };
+  const chips = el('div', { class: 'chips' }, DATA_OPTIONS.map(([v, label]) =>
+    el('button', { type: 'button', class: 'chip' + (b.show === v ? ' on' : ''), 'aria-pressed': String(b.show === v),
+      title: b.show === v ? 'Show all tables' : `Show only the ${label.toLowerCase()} tables`, onclick: () => pickShow(v) },
+    `${label}: ${fmt.num(groups.get(v).length)}`)));
+  const column = ([v, label]) => {
+    const list = groups.get(v).slice().sort((x, y) => x.qname.localeCompare(y.qname));
+    return el('div', { class: 'sel-col' },
+      el('div', { class: 'sel-col-h' }, el('b', { text: label }), el('span', { class: 'subtle', text: fmt.plural(list.length, 'table') })),
+      list.length ? el('ul', null, list.map((t) => {
+        const o = b.opts.get(tkey(t.schema, t.name));
+        const extra = v === 'latest' && o ? ` (newest ${o.limit} by ${o.order_by})` : '';
+        return el('li', { title: t.qname + extra, text: t.qname + extra });
+      })) : el('div', { class: 'subtle', text: 'None' }));
+  };
+  const details = el('details', { class: 'adv', open: b.summaryOpen || null,
+    ontoggle: (e) => { b.summaryOpen = e.target.open; } },
+    el('summary', null, icon('chevron'), 'Show the tables for each option'),
+    el('div', { class: 'sel-cols' }, DATA_OPTIONS.map(column)));
+  return el('div', { class: 'sel-summary' },
+    el('div', { class: 'row wrap', style: 'gap: 10px' }, el('span', { style: 'font-weight: 600', text: 'Selection' }), chips), details);
 }
 
 // The pieces one table shows in either view: tick box, name with badges, size, rows, data option controls.

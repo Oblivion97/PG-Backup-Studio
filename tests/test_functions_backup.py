@@ -122,9 +122,22 @@ def test_ui_offers_functions_mode_and_skips_the_table_check(script):
 def test_ui_lists_every_table_with_pages_and_bulk_options(script):
     assert "largeOnly" not in script            # no more "large tables only" by default
     assert "show: 'all'" in script
-    assert "const TABLE_PAGE = 100;" in script
+    assert "const PAGE_SIZES = [10, 25, 50, 100, 200, 500, 1000];" in script
+    assert "const DEFAULT_PAGE_SIZE = 100;" in script
+    assert "store('tablePageSize', sizeSel.value)" in script   # the chosen page size is remembered per browser
     assert "Select all ${fmt.num(matched.length)} matching" in script
     assert "setMany(b.sel, v)" in script
+
+
+def test_ui_table_list_filters_and_summarises_data_options(script):
+    for value in ("'full', 'Full only'", "'latest', 'Latest N only'", "'schema', 'Schema only'", "'changed', 'Not full'"):
+        assert value in script
+    assert "function selectionSummary(b, tables, dataOf)" in script
+    assert "selectionSummary(b, c.tables, dataOf)" in script
+    page = PAGE.read_text(encoding="utf-8")
+    style = re.findall(r"<style>(.*?)</style>", page, re.S)[0]
+    inline = re.findall(r"<script>(.*?)</script>", page, re.S)[0]
+    assert ".sel-summary {" in style and ".sel-summary {" not in inline   # CSS in the script breaks the whole page
 
 
 def test_ui_table_list_has_list_and_grid_views(script):
