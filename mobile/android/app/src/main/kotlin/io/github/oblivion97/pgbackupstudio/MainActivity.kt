@@ -2,6 +2,7 @@ package io.github.oblivion97.pgbackupstudio
 
 import android.app.KeyguardManager
 import android.content.Intent
+import android.net.VpnService
 import android.view.WindowManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -12,7 +13,9 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val secrets = Secrets(applicationContext)
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "pgbs/native").setMethodCallHandler { call, result ->
+        val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "pgbs/native")
+        Vpn.onDown = { why -> channel.invokeMethod("vpnDown", why) }
+        channel.setMethodCallHandler { call, result ->
             try {
                 when (call.method) {
                     "filesDir" -> result.success(filesDir.path)
@@ -33,6 +36,18 @@ class MainActivity : FlutterActivity() {
                         } else {
                             window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
                         }
+                        result.success(null)
+                    }
+                    "vpnPrepare" -> prepareVpn(result)
+                    "vpnStart" -> Vpn.start(this, call.arguments<Map<String, Any?>>()!!) { note, error ->
+                        if (error == null) result.success(note) else result.error("vpn", error, null)
+                    }
+                    "vpnStop" -> {
+                        Vpn.stop()
+                        result.success(null)
+                    }
+                    "vpnIdle" -> {
+                        Vpn.idleMinutes = call.argument<Int>("minutes")!!
                         result.success(null)
                     }
                     else -> result.notImplemented()
@@ -56,15 +71,41 @@ class MainActivity : FlutterActivity() {
         asked = result
     }
 
+    /** Android asks the user once whether this app may run a VPN. */
+    private fun prepareVpn(result: MethodChannel.Result) {
+        val ask = VpnService.prepare(this) ?: return result.success(true)
+        check(asked == null) { "The phone is already asking." }
+        startActivityForResult(ask, ALLOW_VPN)
+        asked = result
+    }
+
+    override fun onStart() {
+        super.onStart()
+        Vpn.back(this)
+    }
+
+    override fun onStop() {
+        Vpn.left(this)
+        super.onStop()
+    }
+
+    /** Closed, not only turned or hidden: the VPN ends with the app. */
+    override fun onDestroy() {
+        if (isFinishing) Vpn.end("")
+        Vpn.onDown = null
+        super.onDestroy()
+    }
+
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        if (requestCode != CONFIRM) return super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != CONFIRM && requestCode != ALLOW_VPN) return super.onActivityResult(requestCode, resultCode, data)
         asked?.success(resultCode == RESULT_OK)
         asked = null
     }
 
     private companion object {
         const val CONFIRM = 71
+        const val ALLOW_VPN = 72
     }
 
     private fun share(name: String, mime: String, content: String) {

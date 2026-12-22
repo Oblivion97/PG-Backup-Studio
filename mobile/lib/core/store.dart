@@ -8,6 +8,7 @@ import 'dart:math';
 import 'package:flutter/services.dart';
 
 import '../pg/wire.dart';
+import 'vpn.dart';
 
 /// The few things only the platform can do.
 class Native {
@@ -30,6 +31,31 @@ class Native {
 
   /// No screenshots, and nothing to see in the list of recent apps.
   Future<void> hideScreen(bool on) => _channel.invokeMethod('hideScreen', {'on': on});
+
+  /// The VPN needs Android code.
+  bool get canVpn => Platform.isAndroid;
+
+  /// Android's own question before the first VPN; false when it was refused.
+  Future<bool> vpnPrepare() async => (await _channel.invokeMethod<bool>('vpnPrepare'))!;
+
+  /// Ends when the tunnel is up. Returns a remark for the user, if there is one.
+  Future<String?> vpnStart(Map<String, Object?> args) async {
+    try {
+      return await _channel.invokeMethod<String>('vpnStart', args);
+    } on PlatformException catch (e) {
+      throw VpnError(e.message ?? 'The VPN did not start.');
+    }
+  }
+
+  Future<void> vpnStop() => _channel.invokeMethod('vpnStop');
+
+  /// Minutes in the background before the VPN ends; 0 keeps it.
+  Future<void> vpnIdle(int minutes) => _channel.invokeMethod('vpnIdle', {'minutes': minutes});
+
+  /// The tunnel ended without the app asking for it, with the reason.
+  void onVpnDown(void Function(String why) f) => _channel.setMethodCallHandler((call) async {
+    if (call.method == 'vpnDown') f(call.arguments as String? ?? '');
+  });
 
   /// Opens the share sheet with a file of this content.
   Future<void> share(String name, String mime, String content) => _channel.invokeMethod('share', {'name': name, 'mime': mime, 'content': content});
@@ -137,10 +163,11 @@ class Store {
   final Native native;
 
   final List<Server> servers = [];
+  final List<VpnProfile> vpns = [];
   final List<SavedQuery> saved = [];
   final List<HistoryItem> history = [];
-  int rowLimit = 1000, timeoutS = 30, pageSize = 100, editMinutes = 10, textSize = 14;
-  bool ideas = true, keepHistory = true, compact = false, reopen = false, appLock = false, hideScreen = false;
+  int rowLimit = 1000, timeoutS = 30, pageSize = 100, editMinutes = 10, textSize = 14, vpnIdle = 30;
+  bool ideas = true, keepHistory = true, compact = false, reopen = false, appLock = false, hideScreen = false, vpnAtStart = true, vpnWholePhone = false;
   Look look = Look.dark;
   String? lastServer;
   Future<void> _writing = Future.value();
@@ -165,6 +192,7 @@ class Store {
 
   void _read(Map<String, dynamic> j) {
     servers.addAll([for (final x in j['servers'] as List? ?? []) Server.fromJson(x as Map<String, dynamic>)]);
+    vpns.addAll([for (final x in j['vpns'] as List? ?? []) ?VpnProfile.fromJson(x as Map<String, dynamic>)]);
     saved.addAll([for (final x in j['saved'] as List? ?? []) SavedQuery(x['title'] as String, x['sql'] as String)]);
     history.addAll([for (final x in j['history'] as List? ?? []) HistoryItem(x['sql'] as String, DateTime.parse(x['at'] as String), x['ms'] as int, x['ok'] as bool)]);
     rowLimit = j['rowLimit'] as int? ?? rowLimit;
@@ -178,6 +206,9 @@ class Store {
     reopen = j['reopen'] as bool? ?? reopen;
     appLock = j['appLock'] as bool? ?? appLock;
     hideScreen = j['hideScreen'] as bool? ?? hideScreen;
+    vpnIdle = j['vpnIdle'] as int? ?? vpnIdle;
+    vpnWholePhone = j['vpnWholePhone'] as bool? ?? vpnWholePhone;
+    vpnAtStart = j['vpnAtStart'] as bool? ?? vpnAtStart;
     look = Look.values.asNameMap()[j['look']] ?? look;
     lastServer = j['lastServer'] as String?;
   }
@@ -186,6 +217,7 @@ class Store {
   Future<void> save() {
     final text = jsonEncode({
       'servers': servers,
+      'vpns': vpns,
       'saved': [
         for (final q in saved) {'title': q.title, 'sql': q.sql},
       ],
@@ -203,6 +235,9 @@ class Store {
       'reopen': reopen,
       'appLock': appLock,
       'hideScreen': hideScreen,
+      'vpnIdle': vpnIdle,
+      'vpnAtStart': vpnAtStart,
+      'vpnWholePhone': vpnWholePhone,
       'look': look.name,
       'lastServer': lastServer,
     });
@@ -227,6 +262,22 @@ class Store {
     for (final s in servers) {
       await native.writeSecret('server.${s.id}', null);
     }
+    // A WireGuard configuration is no password: without it the connection could not be used again.
+    for (final v in vpns.where((v) => v.kind == VpnKind.fortinet)) {
+      await native.writeSecret(v.secret, null);
+    }
+  }
+
+  Future<void> putVpn(VpnProfile v) async {
+    final i = vpns.indexWhere((x) => x.id == v.id);
+    i < 0 ? vpns.add(v) : vpns[i] = v;
+    await save();
+  }
+
+  Future<void> removeVpn(VpnProfile v) async {
+    vpns.removeWhere((x) => x.id == v.id);
+    await native.writeSecret(v.secret, null);
+    await save();
   }
 
   Future<String?> password(Server s) => native.readSecret('server.${s.id}');

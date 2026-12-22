@@ -8,6 +8,7 @@ import 'app.dart';
 import 'core/store.dart';
 import 'ui/kit.dart';
 import 'ui/lists.dart';
+import 'ui/network.dart';
 import 'ui/query.dart';
 import 'ui/settings.dart';
 import 'ui/splash.dart';
@@ -16,6 +17,9 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   LicenseRegistry.addLicense(() async* {
     yield LicenseEntryWithLineBreaks(const ['Inter', 'JetBrains Mono'], await rootBundle.loadString('fonts/OFL.txt'));
+    for (final name in const ['wireguard-android', 'wireguard-go']) {
+      yield LicenseEntryWithLineBreaks([name], await rootBundle.loadString('licences/$name.txt'));
+    }
   });
   final store = await Store.open(const Native());
   if (store.hideScreen && store.native.canProtect) await store.native.hideScreen(true).catchError((_) {});
@@ -141,7 +145,7 @@ class _StudioAppState extends State<StudioApp> with WidgetsBindingObserver {
 
   /// Once per start.
   void _reopen() {
-    if (_opened) return;
+    if (_opened || app.atNetwork) return;
     _opened = true;
     final last = store.servers.where((s) => s.id == store.lastServer).firstOrNull;
     if (store.reopen && last != null) connectTo(app.navigator.currentContext!, app, last);
@@ -168,7 +172,19 @@ class _StudioAppState extends State<StudioApp> with WidgetsBindingObserver {
         ],
       ),
     ),
-    home: Home(app),
+    home: ListenableBuilder(
+      listenable: app,
+      builder: (_, _) => app.atNetwork
+          ? NetworkPage(
+              app,
+              button: 'Next',
+              onDone: () {
+                app.update(() => app.atNetwork = false);
+                _reopen();
+              },
+            )
+          : Home(app),
+    ),
   );
 }
 

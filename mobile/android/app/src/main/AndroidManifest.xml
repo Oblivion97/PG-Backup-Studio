@@ -30,6 +30,25 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+        <!-- The VPN. GoBackend's own service comes with the WireGuard library. -->
+        <service
+            android:name=".FortiService"
+            android:exported="false"
+            android:permission="android.permission.BIND_VPN_SERVICE">
+            <intent-filter>
+                <action android:name="android.net.VpnService"/>
+            </intent-filter>
+            <!-- It must end with the app, so Android may not start it by itself. -->
+            <meta-data
+                android:name="android.net.VpnService.SUPPORTS_ALWAYS_ON"
+                android:value="false"/>
+        </service>
+        <service
+            android:name=".VpnGuard"
+            android:exported="false"/>
+        <receiver
+            android:name=".VpnAlarm"
+            android:exported="false"/>
         <provider
             android:name=".SharedFiles"
             android:authorities="${applicationId}.shared"

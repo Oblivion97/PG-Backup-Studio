@@ -15,6 +15,8 @@ class _Dir extends Native {
   @override
   Future<String> filesDir() async => dir;
   @override
+  void onVpnDown(void Function(String) f) {}
+  @override
   Future<void> writeSecret(String key, String? value) async => secrets[key] = value;
 }
 

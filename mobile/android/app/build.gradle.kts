@@ -12,6 +12,8 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+        // The WireGuard library uses java.time, which Android has only from version 8 on.
+        isCoreLibraryDesugaringEnabled = true
     }
 
     defaultConfig {
@@ -28,6 +30,11 @@ android {
         versionName = flutter.versionName
     }
 
+    packaging {
+        // Command line tools of the WireGuard library for rooted phones. They are not used here, and are GPL.
+        jniLibs.excludes += setOf("**/libwg.so", "**/libwg-quick.so")
+    }
+
     buildTypes {
         release {
             // Signed with the debug key: fine to install by hand, not for the Play Store.
@@ -40,6 +47,11 @@ kotlin {
     compilerOptions {
         jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
     }
+}
+
+dependencies {
+    implementation("com.wireguard.android:tunnel:1.0.20260102")
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
 }
 
 flutter {

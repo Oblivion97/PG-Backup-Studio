@@ -5,14 +5,25 @@ import 'package:flutter/material.dart';
 
 import '../app.dart';
 import '../core/store.dart';
+import '../core/vpn.dart';
 import '../pg/catalog.dart';
 import 'kit.dart';
+import 'network.dart';
 import 'splash.dart';
 
 /// The same as in pubspec.yaml; a test compares them.
-const appVersion = '0.4.0';
+const appVersion = '0.5.0';
 
-const rowLimits = [100, 500, 1000, 5000, 10000], timeLimits = [30, 60, 300, 900, 0];
+const rowLimits = [100, 500, 1000, 5000, 10000], timeLimits = [30, 60, 300, 900, 0], idleLimits = [5, 10, 15, 30, 60, 120, 0];
+
+String scopeLabel(bool wholePhone) => wholePhone ? 'The whole phone' : 'This app only';
+
+String idleLabel(int minutes) => switch (minutes) {
+  0 => 'Never',
+  < 60 => '$minutes min',
+  60 => '1 hour',
+  _ => '${minutes ~/ 60} hours',
+};
 
 String timeLabel(int seconds) => switch (seconds) {
   0 => 'Never',
@@ -196,6 +207,40 @@ class _SettingsPageState extends State<SettingsPage> {
         () => _pick('Production stays editable for', const [5, 10, 30, 60], s.editMinutes, (v) => '$v min', (v) => s.editMinutes = v),
       ),
 
+      if (s.native.canVpn) ...[
+        const Heading('VPN'),
+        SettingRow('VPN connections', switch (app.vpn.phase) {
+          VpnPhase.on => app.vpn.active!.name,
+          VpnPhase.connecting => 'Connecting…',
+          VpnPhase.off => 'Off',
+        }, () => openNetworks(context, app)),
+        SettingRow(
+          'Disconnect in the background after',
+          idleLabel(s.vpnIdle),
+          () => _pick('Disconnect in the background after', idleLimits, s.vpnIdle, idleLabel, (v) {
+            s.vpnIdle = v;
+            s.native.vpnIdle(v);
+          }),
+        ),
+        SettingRow(
+          'Use the VPN for',
+          scopeLabel(s.vpnWholePhone),
+          () => _pick('Use the VPN for', const [false, true], s.vpnWholePhone, scopeLabel, (v) {
+            s.vpnWholePhone = v;
+            if (app.vpn.phase == VpnPhase.on && app.vpn.wholePhone != v) app.say('This counts from the next time you connect the VPN');
+          }),
+        ),
+        if (s.vpnWholePhone)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Text(
+              'Your browser and all other apps use the VPN too.${s.vpnIdle == 0 ? '' : ' Using another app counts as background, so the VPN ends after ${idleLabel(s.vpnIdle)} there.'}',
+              style: dim14,
+            ),
+          ),
+        _SwitchRow('Offer the VPN at start', s.vpnAtStart, (v) => _set(() => s.vpnAtStart = v), about: 'Closing the app always ends the VPN.'),
+      ],
+
       const Heading('Privacy'),
       if (s.native.canProtect) ...[
         _SwitchRow('App lock', s.appLock, _appLock, about: 'Asks for your fingerprint or PIN at start and after a minute away.'),
@@ -204,7 +249,8 @@ class _SettingsPageState extends State<SettingsPage> {
       SettingRow(
         'Forget all saved passwords',
         '',
-        () => _confirm('Forget all saved passwords?', 'The servers stay in the list. The app asks for the password when you connect.', 'Forget passwords', s.forgetPasswords, 'Passwords forgotten'),
+        () =>
+            _confirm('Forget all saved passwords?', 'Servers and VPNs stay in the list. The app asks for the password when you connect.', 'Forget passwords', s.forgetPasswords, 'Passwords forgotten'),
         color: C.error,
       ),
       SettingRow(

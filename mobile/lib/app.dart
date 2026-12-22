@@ -7,6 +7,7 @@ import 'package:flutter/widgets.dart';
 
 import 'core/store.dart';
 import 'core/suggest.dart';
+import 'core/vpn.dart';
 import 'pg/catalog.dart';
 import 'pg/console.dart';
 import 'pg/sql.dart';
@@ -43,6 +44,10 @@ class AppState extends ChangeNotifier {
   }
 
   final Store store;
+  late final vpn = Vpn(store, ([text]) => text == null ? notifyListeners() : say(text));
+
+  /// The network screen comes before the studio, until Next.
+  late bool atNetwork = store.vpnAtStart && store.native.canVpn;
   final navigator = GlobalKey<NavigatorState>();
   Nav nav = Nav.servers;
   Server? server;

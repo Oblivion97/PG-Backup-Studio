@@ -30,6 +30,19 @@ screen need `MainActivity.kt`, so they are shown on Android only (`Native.canPro
 Colours live in `Palette` in `lib/ui/kit.dart`; `test/look_test.dart` checks that text stays readable
 in every theme. Never keep a `C.` colour in a constant: it would not follow the theme.
 
+## VPN
+
+The first screen offers a VPN; Next goes on without one. Only this app's traffic uses the
+tunnel, unless Settings says "The whole phone".
+
+- **SSL VPN (Fortinet)**: `lib/core/vpn.dart` signs in (password, token code or FortiToken push) and reads
+  the routes; `FortiTunnel.kt` runs PPP over TLS. No single sign-on (SAML), host check or DTLS yet.
+- **WireGuard**: the official library, `com.wireguard.android:tunnel`.
+- `Vpn.kt` ends the VPN when the app is closed, and after the time in Settings (30 minutes unless changed)
+  in the background. Android may let it run a few minutes longer while the phone sleeps.
+- A certificate that no known authority signed must be accepted by the user first; after that only this
+  exact certificate is accepted. No password is sent before.
+
 ## Safety
 
 - A Production server opens read only, and the server itself enforces it (`BEGIN READ ONLY`).
@@ -39,7 +52,7 @@ in every theme. Never keep a `C.` colour in a constant: it would not follow the 
   row is read again first, and the change must hit exactly that one row.
 - On Production every change asks for the database name. Risky statements ask everywhere.
 - Passwords are kept in the Android key store or the iOS keychain.
-- The app connects only to the database servers you add. It uses no AI or other online service.
+- The app connects only to the database and VPN servers you add. It uses no AI or other online service.
 
 ## Build and test
 
@@ -54,4 +67,4 @@ keep a picture of every screen.
 
 ## Not in the phone app yet
 
-SSH tunnels, backup and restore, editing users.
+SSH tunnels, IPsec and OpenVPN, backup and restore, editing users.

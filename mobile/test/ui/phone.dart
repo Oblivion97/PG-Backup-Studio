@@ -33,6 +33,28 @@ class FakeNative extends Native {
   Future<String?> readSecret(String key) async => secrets[key];
   @override
   Future<void> writeSecret(String key, String? value) async => value == null ? secrets.remove(key) : secrets[key] = value;
+  @override
+  bool canVpn = false;
+  bool vpnAllowed = true;
+  int? idle;
+  Map<String, Object?>? tunnel;
+  Object? vpnFails;
+  void Function(String)? down;
+  @override
+  Future<bool> vpnPrepare() async => vpnAllowed;
+  @override
+  Future<String?> vpnStart(Map<String, Object?> args) async {
+    if (vpnFails != null) throw vpnFails!;
+    tunnel = args;
+    return null;
+  }
+
+  @override
+  Future<void> vpnStop() async => tunnel = null;
+  @override
+  Future<void> vpnIdle(int minutes) async => idle = minutes;
+  @override
+  void onVpnDown(void Function(String) f) => down = f;
   bool screenLock = true, owner = true, hidden = false;
   @override
   bool get canProtect => true;
@@ -161,6 +183,7 @@ Future<void> onPhone(
   double text = 1,
   bool savePassword = true,
   Duration splash = Duration.zero,
+  bool vpn = false,
 }) async {
   StudioApp.splashFor = splash;
   t.view.devicePixelRatio = 1;
@@ -170,7 +193,7 @@ Future<void> onPhone(
   addTearDown(t.view.reset);
   addTearDown(t.platformDispatcher.clearAllTestValues);
   final dir = (await t.runAsync(() => Directory.systemTemp.createTemp('pgbs_ui')))!;
-  final native = FakeNative(dir.path);
+  final native = FakeNative(dir.path)..canVpn = vpn;
   final c = live(db: db);
   await t.runAsync(() async {
     loadFonts0 ??= loadFonts();
