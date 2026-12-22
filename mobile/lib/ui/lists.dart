@@ -12,6 +12,7 @@ import '../pg/wire.dart';
 import 'glass.dart';
 import 'icons.dart';
 import 'kit.dart';
+import 'liquid.dart';
 import 'query.dart';
 import 'table.dart';
 
@@ -98,65 +99,68 @@ class _TablesPageState extends State<TablesPage> {
                 ),
               ),
             ),
-            if (on)
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    for (final c in t.columns)
-                      Padding(
-                        padding: const EdgeInsets.only(left: 6),
-                        child: ConstrainedBox(
-                          constraints: const BoxConstraints(minHeight: 32),
-                          child: Row(
-                            children: [
-                              Letter(
-                                c.pk
-                                    ? 'primary'
-                                    : c.ref != null
-                                    ? 'link'
-                                    : 'column',
+            Pour(
+              child: !on
+                  ? null
+                  : Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          for (final c in t.columns)
+                            Padding(
+                              padding: const EdgeInsets.only(left: 6),
+                              child: ConstrainedBox(
+                                constraints: const BoxConstraints(minHeight: 32),
+                                child: Row(
+                                  children: [
+                                    Letter(
+                                      c.pk
+                                          ? 'primary'
+                                          : c.ref != null
+                                          ? 'link'
+                                          : 'column',
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Expanded(child: Text(c.name, style: mono)),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        '${c.type}${c.pk
+                                            ? ', key'
+                                            : c.ref != null
+                                            ? ', to ${c.ref}'
+                                            : ''}',
+                                        textAlign: TextAlign.right,
+                                        style: dim14,
+                                      ),
+                                    ),
+                                  ],
+                                ),
                               ),
-                              const SizedBox(width: 10),
-                              Expanded(child: Text(c.name, style: mono)),
+                            ),
+                          const SizedBox(height: 10),
+                          Btn(t.isTable ? 'Edit columns and indexes' : 'Columns', () => openTable(context, app, t, structure: true), height: 46, icon: Ic.edit),
+                          const SizedBox(height: 8),
+                          Row(
+                            children: [
+                              Expanded(child: Btn.main(t.isTable ? 'View and edit rows' : 'View rows', () => openTable(context, app, t), height: 46, size: 15, padding: 6)),
                               const SizedBox(width: 8),
                               Expanded(
-                                child: Text(
-                                  '${c.type}${c.pk
-                                      ? ', key'
-                                      : c.ref != null
-                                      ? ', to ${c.ref}'
-                                      : ''}',
-                                  textAlign: TextAlign.right,
-                                  style: dim14,
+                                child: Btn(
+                                  'Write a query',
+                                  () => app.openTab(t.label, 'SELECT ${t.columns.map((c) => ident(c.name)).join(',\n       ')}\nFROM ${t.sql}\nLIMIT 100;'),
+                                  height: 46,
+                                  padding: 6,
                                 ),
                               ),
                             ],
                           ),
-                        ),
+                          const SizedBox(height: 14),
+                        ],
                       ),
-                    const SizedBox(height: 10),
-                    Btn(t.isTable ? 'Edit columns and indexes' : 'Columns', () => openTable(context, app, t, structure: true), height: 46, icon: Ic.edit),
-                    const SizedBox(height: 8),
-                    Row(
-                      children: [
-                        Expanded(child: Btn.main(t.isTable ? 'View and edit rows' : 'View rows', () => openTable(context, app, t), height: 46, size: 15, padding: 6)),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Btn(
-                            'Write a query',
-                            () => app.openTab(t.label, 'SELECT ${t.columns.map((c) => ident(c.name)).join(',\n       ')}\nFROM ${t.sql}\nLIMIT 100;'),
-                            height: 46,
-                            padding: 6,
-                          ),
-                        ),
-                      ],
                     ),
-                    const SizedBox(height: 14),
-                  ],
-                ),
-              ),
+            ),
           ],
         ),
       ),
@@ -197,53 +201,56 @@ class _SavedPageState extends State<SavedPage> {
       children: [
         Padding(padding: const EdgeInsets.fromLTRB(12, 10, 12, 8), child: Segments(const ['Saved', 'Snippets', 'History'], lib, (i) => setState(() => lib = i), expand: true)),
         Expanded(
-          child: items.isEmpty
-              ? Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(28),
-                    child: Text(
-                      lib == 0 ? 'Nothing saved yet. Open Tools in the query console and choose Save this query.' : 'Queries you run appear here.',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(color: C.dim),
-                    ),
-                  ),
-                )
-              : ListView.builder(
-                  padding: EdgeInsets.fromLTRB(12, 0, 12, 12 + MediaQuery.paddingOf(context).bottom),
-                  itemCount: items.length,
-                  itemBuilder: (context, i) {
-                    final (title, sql, ok, tab) = items[i];
-                    return CardRow(
-                      onTap: () => app.openTab(tab, sql),
-                      child: Row(
-                        children: [
-                          IconTile(const [Ic.saved, Ic.query, Ic.history][lib], color: ok ? null : C.error),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(title, style: bold.copyWith(color: ok ? C.text : C.error)),
-                                const SizedBox(height: 3),
-                                Text(
-                                  flat(sql),
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: mono.copyWith(fontSize: 13, color: C.dim),
-                                ),
-                              ],
-                            ),
-                          ),
-                          if (lib == 0)
-                            LinkBtn('Delete', () {
-                              final gone = s.saved.removeAt(i);
-                              s.save();
-                              app.say('Deleted ${gone.title}');
-                            }, color: C.error),
-                        ],
+          child: Tide(
+            lib,
+            child: items.isEmpty
+                ? Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(28),
+                      child: Text(
+                        lib == 0 ? 'Nothing saved yet. Open Tools in the query console and choose Save this query.' : 'Queries you run appear here.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: C.dim),
                       ),
-                    );
-                  },
-                ),
+                    ),
+                  )
+                : ListView.builder(
+                    padding: EdgeInsets.fromLTRB(12, 0, 12, 12 + MediaQuery.paddingOf(context).bottom),
+                    itemCount: items.length,
+                    itemBuilder: (context, i) {
+                      final (title, sql, ok, tab) = items[i];
+                      return CardRow(
+                        onTap: () => app.openTab(tab, sql),
+                        child: Row(
+                          children: [
+                            IconTile(const [Ic.saved, Ic.query, Ic.history][lib], color: ok ? null : C.error),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(title, style: bold.copyWith(color: ok ? C.text : C.error)),
+                                  const SizedBox(height: 3),
+                                  Text(
+                                    flat(sql),
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: mono.copyWith(fontSize: 13, color: C.dim),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            if (lib == 0)
+                              LinkBtn('Delete', () {
+                                final gone = s.saved.removeAt(i);
+                                s.save();
+                                app.say('Deleted ${gone.title}');
+                              }, color: C.error),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+          ),
         ),
       ],
     );
@@ -339,7 +346,7 @@ class ServersPage extends StatelessWidget {
                         on ? 'Connected' : 'Connect',
                         style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: Colors.white),
                       ),
-                      IconButton(
+                      IconBtn(
                         tooltip: 'Change ${s.name}',
                         onPressed: () => openServer(context, app, s),
                         icon: const AppIcon(Ic.more, color: Colors.white),
@@ -371,8 +378,8 @@ class ServersPage extends StatelessWidget {
   void _push(BuildContext context, String title, Widget body) {
     final s = app.server!;
     Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (context) => ListenableBuilder(
+      liquidRoute<void>(
+        (context) => ListenableBuilder(
           listenable: app,
           builder: (context, _) => Scaffold(
             body: Aurora(

@@ -34,8 +34,9 @@ class SplashScreen extends StatelessWidget {
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        CustomPaint(
-                          foregroundPainter: Glass.on ? const Shine(BorderRadius.all(Radius.circular(48)), true) : null,
+                        Gloss(
+                          shape: BorderRadius.circular(48),
+                          dark: true,
                           child: Container(
                             padding: const EdgeInsets.fromLTRB(42, 46, 38, 46),
                             decoration: BoxDecoration(color: Glass.on ? const Color(0x1affffff) : null, borderRadius: BorderRadius.circular(48)),

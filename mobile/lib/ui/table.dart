@@ -13,17 +13,14 @@ import 'grid.dart';
 import 'glass.dart';
 import 'icons.dart';
 import 'kit.dart';
+import 'liquid.dart';
 import 'row_fields.dart';
 
-void openTable(BuildContext context, AppState app, TableInfo t, {bool structure = false}) => Navigator.of(context).push(
-  MaterialPageRoute<void>(
-    builder: (_) => TablePage(app, table: t, structure: structure),
-  ),
-);
+void openTable(BuildContext context, AppState app, TableInfo t, {bool structure = false}) => Navigator.of(context).push(liquidRoute<void>((_) => TablePage(app, table: t, structure: structure)));
 
 void openNewTable(BuildContext context, AppState app) {
   if (app.server == null) return app.say('Connect to a server first');
-  Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => TablePage(app)));
+  Navigator.of(context).push(liquidRoute<void>((_) => TablePage(app)));
 }
 
 const _types = ['text', 'integer', 'bigint', 'numeric', 'boolean', 'date', 'timestamptz', 'uuid', 'jsonb'];
@@ -184,7 +181,7 @@ class _TablePageState extends State<TablePage> {
                   ),
                   if (table != null)
                     Padding(padding: const EdgeInsets.fromLTRB(12, 2, 12, 4), child: Segments(const ['Rows', 'Structure'], onRows ? 0 : 1, (i) => setState(() => onRows = i == 0), expand: true)),
-                  Expanded(child: onRows ? _rows() : _structure()),
+                  Expanded(child: Tide(onRows ? 0 : 1, child: onRows ? _rows() : _structure())),
                   _buttons(n),
                 ],
               ),

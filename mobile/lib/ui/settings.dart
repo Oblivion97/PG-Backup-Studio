@@ -11,11 +11,12 @@ import '../pg/catalog.dart';
 import 'glass.dart';
 import 'icons.dart';
 import 'kit.dart';
+import 'liquid.dart';
 import 'network.dart';
 import 'splash.dart';
 
 /// The same as in pubspec.yaml; a test compares them.
-const appVersion = '0.7.0';
+const appVersion = '0.7.1';
 
 const rowLimits = [100, 500, 1000, 5000, 10000], timeLimits = [30, 60, 300, 900, 0], idleLimits = [5, 10, 15, 30, 60, 120, 0];
 
@@ -294,7 +295,7 @@ class _SettingsPageState extends State<SettingsPage> {
         ),
       ]),
       const Heading('About'),
-      Group([SettingRow(icon: Ic.page, 'Open source licences', '', () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const LicencesPage())))]),
+      Group([SettingRow(icon: Ic.page, 'Open source licences', '', () => Navigator.of(context).push(liquidRoute<void>((_) => const LicencesPage())))]),
       Padding(
         padding: const EdgeInsets.only(top: 14),
         child: Text('$appName $appVersion', style: dim14),
@@ -335,7 +336,7 @@ class _LicencesPageState extends State<LicencesPage> {
               padding: const EdgeInsets.fromLTRB(6, 8, 16, 8),
               child: Row(
                 children: [
-                  IconButton(
+                  IconBtn(
                     onPressed: () => Navigator.pop(context),
                     tooltip: 'Back',
                     icon: AppIcon(Ic.back, size: 26, color: C.text),

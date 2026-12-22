@@ -10,6 +10,7 @@ import '../core/vpn.dart';
 import 'glass.dart';
 import 'icons.dart';
 import 'kit.dart';
+import 'liquid.dart';
 import 'settings.dart' show appVersion;
 
 class NetworkPage extends StatelessWidget {
@@ -90,7 +91,7 @@ class _VpnCard extends StatelessWidget {
                 ],
               ),
             ),
-            IconButton(
+            IconBtn(
               tooltip: 'Change ${p.name}',
               onPressed: mine ? null : () => openVpn(context, app, p),
               icon: AppIcon(Ic.edit, color: mine ? C.faint : C.dim),
@@ -276,7 +277,7 @@ void openVpn(BuildContext context, AppState app, VpnProfile? old) {
                   },
                 ),
               ),
-              if (hosts.length > 1) IconButton(tooltip: 'Remove server ${i + 1}', onPressed: () => set(() => hosts.removeAt(i)), icon: const AppIcon(Ic.close)),
+              if (hosts.length > 1) IconBtn(tooltip: 'Remove server ${i + 1}', onPressed: () => set(() => hosts.removeAt(i)), icon: const AppIcon(Ic.close)),
             ],
           ),
           const SizedBox(height: 10),
@@ -378,11 +379,7 @@ void openVpn(BuildContext context, AppState app, VpnProfile? old) {
 }
 
 /// The same screen from Settings.
-void openNetworks(BuildContext context, AppState app) => Navigator.of(context).push(
-  MaterialPageRoute<void>(
-    builder: (context) => NetworkPage(app, button: 'Done', onDone: () => Navigator.pop(context)),
-  ),
-);
+void openNetworks(BuildContext context, AppState app) => Navigator.of(context).push(liquidRoute<void>((context) => NetworkPage(app, button: 'Done', onDone: () => Navigator.pop(context))));
 
 /// Every step of the last try, to send to someone who can help.
 Future<void> _showSteps(BuildContext context, AppState app) {

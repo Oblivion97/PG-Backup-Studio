@@ -9,6 +9,7 @@ import 'core/store.dart';
 import 'ui/glass.dart';
 import 'ui/icons.dart';
 import 'ui/kit.dart';
+import 'ui/liquid.dart';
 import 'ui/lists.dart';
 import 'ui/nav.dart';
 import 'ui/network.dart';
@@ -166,30 +167,46 @@ class _StudioAppState extends State<StudioApp> with WidgetsBindingObserver {
     themeAnimationDuration: Duration.zero,
     builder: (context, child) => AnnotatedRegion(
       value: barStyle(dark: C.now.isDark),
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          ExcludeFocus(
-            excluding: locked || splash,
-            child: ExcludeSemantics(excluding: locked || splash, child: child!),
-          ),
-          if (locked) LockScreen(lockError, _unlock),
-          AnimatedSwitcher(duration: const Duration(milliseconds: 250), child: splash ? SplashScreen(_start) : const SizedBox.shrink()),
-        ],
+      child: TouchPoint(
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            ExcludeFocus(
+              excluding: locked || splash,
+              child: ExcludeSemantics(excluding: locked || splash, child: child!),
+            ),
+            if (locked) LockScreen(lockError, _unlock),
+            IgnorePointer(
+              ignoring: !splash,
+              child: AnimatedSwitcher(
+                duration: Duration(milliseconds: Glass.on ? 420 : 250),
+                // The splash comes closer and dissolves.
+                transitionBuilder: (child, at) => FadeTransition(
+                  opacity: at,
+                  child: Glass.on ? ScaleTransition(scale: at.drive(Tween(begin: 1.25, end: 1)), child: child) : child,
+                ),
+                child: splash ? SplashScreen(_start) : const SizedBox.shrink(),
+              ),
+            ),
+          ],
+        ),
       ),
     ),
     home: ListenableBuilder(
       listenable: app,
-      builder: (_, _) => app.atNetwork
-          ? NetworkPage(
-              app,
-              button: 'Next',
-              onDone: () {
-                app.update(() => app.atNetwork = false);
-                _reopen();
-              },
-            )
-          : Home(app),
+      builder: (_, _) => Tide(
+        app.atNetwork ? 0 : 1,
+        child: app.atNetwork
+            ? NetworkPage(
+                app,
+                button: 'Next',
+                onDone: () {
+                  app.update(() => app.atNetwork = false);
+                  _reopen();
+                },
+              )
+            : Home(app),
+      ),
     ),
   );
 }
@@ -276,27 +293,31 @@ class Home extends StatelessWidget {
             ),
           Expanded(
             key: const ValueKey('nav'),
-            child: needsServer
-                ? Center(
-                    child: Padding(
-                      padding: const EdgeInsets.all(28),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text('Connect to a server first.', style: TextStyle(color: C.dim)),
-                          const SizedBox(height: 12),
-                          Btn.main('Servers', () => app.update(() => app.nav = Nav.servers), icon: Ic.servers),
-                        ],
+            child: Tide(
+              app.nav.index,
+              upright: low,
+              child: needsServer
+                  ? Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(28),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text('Connect to a server first.', style: TextStyle(color: C.dim)),
+                            const SizedBox(height: 12),
+                            Btn.main('Servers', () => app.update(() => app.nav = Nav.servers), icon: Ic.servers),
+                          ],
+                        ),
                       ),
-                    ),
-                  )
-                : switch (app.nav) {
-                    Nav.query => QueryPage(app),
-                    Nav.tables => TablesPage(app),
-                    Nav.saved => SavedPage(app),
-                    Nav.servers => ServersPage(app),
-                    Nav.settings => SettingsPage(app),
-                  },
+                    )
+                  : switch (app.nav) {
+                      Nav.query => QueryPage(app),
+                      Nav.tables => TablesPage(app),
+                      Nav.saved => SavedPage(app),
+                      Nav.servers => ServersPage(app),
+                      Nav.settings => SettingsPage(app),
+                    },
+            ),
           ),
         ],
       );

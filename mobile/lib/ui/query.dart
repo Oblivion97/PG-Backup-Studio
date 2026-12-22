@@ -17,6 +17,7 @@ import 'grid.dart';
 import 'glass.dart';
 import 'icons.dart';
 import 'kit.dart';
+import 'liquid.dart';
 import 'row_fields.dart';
 import 'settings.dart';
 import 'table.dart';
@@ -66,12 +67,16 @@ class _QueryPageState extends State<QueryPage> {
             ),
           Expanded(
             key: const ValueKey('work'),
-            child: t.showResults
-                ? _results(t)
-                : Solid(
-                    whole: tight || low,
-                    child: SqlEditor(key: ObjectKey(t), controller: t.text, focus: focus),
-                  ),
+            child: Tide(
+              t.showResults ? 1 : 0,
+              upright: true,
+              child: t.showResults
+                  ? _results(t)
+                  : Solid(
+                      whole: tight || low,
+                      child: SqlEditor(key: ObjectKey(t), controller: t.text, focus: focus),
+                    ),
+            ),
           ),
           if (app.pending && !app.typing)
             Container(
@@ -127,7 +132,7 @@ class _QueryPageState extends State<QueryPage> {
               ),
             ),
           ),
-        IconButton(
+        IconBtn(
           tooltip: 'New query',
           onPressed: () => app.update(() {
             app.tabs.add(QueryTab('Query ${app.tabs.length + 1}', ''));
@@ -523,43 +528,46 @@ class _QueryPageState extends State<QueryPage> {
         Expanded(
           child: Solid(
             whole: lowScreen(context),
-            child: t.chart
-                ? ResultChart(result: r, order: order, column: t.chartColumn, onColumn: (i) => app.update(() => t.chartColumn = i))
-                : DataGrid(
-                    key: ObjectKey(r),
-                    heads: [for (final c in r.columns) c.name],
-                    right: [for (final c in r.columns) c.isNumber],
-                    rows: order.length,
-                    cell: (row, col) => GridCell(r.rows[order[row]][col], color: col == 0 ? C.link : C.text, strong: col == 0),
-                    arrow: (c) => c != t.sort ? '' : (t.desc ? ' ↓' : ' ↑'),
-                    onHead: (c) => app.update(() {
-                      // Highest first, then lowest first, then the server's order.
-                      if (t.sort != c) {
-                        t.desc = r.columns[c].isNumber;
-                        t.sort = c;
-                      } else if (t.desc == r.columns[c].isNumber) {
-                        t.desc = !t.desc;
-                      } else {
-                        t.sort = null;
-                      }
-                    }),
-                    onRow: (i) => _openRow(t, order, i),
-                    footer: order.isEmpty
-                        ? Padding(
-                            padding: EdgeInsets.all(28),
-                            child: Text(
-                              'No rows match.',
-                              textAlign: TextAlign.center,
-                              style: TextStyle(color: C.dim),
-                            ),
-                          )
-                        : r.truncated
-                        ? Padding(
-                            padding: const EdgeInsets.all(16),
-                            child: Text('There are more rows. Change the row limit in Settings to see up to 10,000.', style: dim14),
-                          )
-                        : null,
-                  ),
+            child: Tide(
+              t.chart ? 1 : 0,
+              child: t.chart
+                  ? ResultChart(result: r, order: order, column: t.chartColumn, onColumn: (i) => app.update(() => t.chartColumn = i))
+                  : DataGrid(
+                      key: ObjectKey(r),
+                      heads: [for (final c in r.columns) c.name],
+                      right: [for (final c in r.columns) c.isNumber],
+                      rows: order.length,
+                      cell: (row, col) => GridCell(r.rows[order[row]][col], color: col == 0 ? C.link : C.text, strong: col == 0),
+                      arrow: (c) => c != t.sort ? '' : (t.desc ? ' ↓' : ' ↑'),
+                      onHead: (c) => app.update(() {
+                        // Highest first, then lowest first, then the server's order.
+                        if (t.sort != c) {
+                          t.desc = r.columns[c].isNumber;
+                          t.sort = c;
+                        } else if (t.desc == r.columns[c].isNumber) {
+                          t.desc = !t.desc;
+                        } else {
+                          t.sort = null;
+                        }
+                      }),
+                      onRow: (i) => _openRow(t, order, i),
+                      footer: order.isEmpty
+                          ? Padding(
+                              padding: EdgeInsets.all(28),
+                              child: Text(
+                                'No rows match.',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(color: C.dim),
+                              ),
+                            )
+                          : r.truncated
+                          ? Padding(
+                              padding: const EdgeInsets.all(16),
+                              child: Text('There are more rows. Change the row limit in Settings to see up to 10,000.', style: dim14),
+                            )
+                          : null,
+                    ),
+            ),
           ),
         ),
       ],
@@ -739,15 +747,20 @@ class _Key extends StatelessWidget {
   final VoidCallback onTap;
   final Widget child;
   @override
-  Widget build(BuildContext context) => CustomPaint(
-    foregroundPainter: Glass.on ? Shine(BorderRadius.circular(14), C.now.isDark, strength: .6) : null,
-    child: Material(
-      color: C.button,
-      borderRadius: BorderRadius.circular(Glass.round(14, 8)),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        child: Container(constraints: const BoxConstraints(minWidth: 42), padding: const EdgeInsets.symmetric(horizontal: 10), alignment: Alignment.center, child: child),
+  Widget build(BuildContext context) => Pressable(
+    builder: (down) => Gloss(
+      shape: BorderRadius.circular(14),
+      strength: .7,
+      sheen: .6,
+      child: Material(
+        color: C.button,
+        borderRadius: BorderRadius.circular(Glass.round(14, 8)),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          onHighlightChanged: down,
+          child: Container(constraints: const BoxConstraints(minWidth: 42), padding: const EdgeInsets.symmetric(horizontal: 10), alignment: Alignment.center, child: child),
+        ),
       ),
     ),
   );

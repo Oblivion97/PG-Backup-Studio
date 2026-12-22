@@ -9,6 +9,7 @@ import '../core/value_kind.dart';
 import 'glass.dart';
 import 'icons.dart';
 import 'kit.dart';
+import 'liquid.dart';
 
 class RowForm {
   RowForm(this.draft, Map<String, String?> from, {this.orig}) : values = {...from}, columns = draft.live.toList() {
@@ -119,7 +120,7 @@ class RowForm {
                 row(
                   text(
                     onTap: typed ? null : () => _pick(context, kind, v, put),
-                    action: IconButton(tooltip: clock ? 'Pick a time' : 'Pick a date', onPressed: () => _pick(context, kind, v, put), icon: AppIcon(clock ? Ic.clock : Ic.calendar)),
+                    action: IconBtn(tooltip: clock ? 'Pick a time' : 'Pick a date', onPressed: () => _pick(context, kind, v, put), icon: AppIcon(clock ? Ic.clock : Ic.calendar)),
                   ),
                 ),
                 Wrap(children: [LinkBtn(kind.kind == ValueKind.date ? 'Today' : 'Now', () => put(_now(kind))), if (!typed) LinkBtn('Type it', () => change(() => _typed.add(c.id)))]),

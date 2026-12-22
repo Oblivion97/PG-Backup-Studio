@@ -80,7 +80,12 @@ void main() {
           for (final (n, c) in [('text', p.text), ('dim', p.dim), ('link', p.link), ('error', p.error), ('green', p.green), ('amber', p.amber)]) {
             check('$n on the sky', c, sky);
             check('$n on a card', c, card);
+            // The reflection lies over the text as well.
+            Color lit(Color x) => Color.alphaBlend(Glass.sheen(p.isDark), x);
+            check('$n under the reflection', lit(c), lit(card));
           }
+          final faint = Glass.sheen(p.isDark, .3);
+          check('white on the main button', Colors.white, Color.alphaBlend(faint, p.blue));
           for (final e in [p.production, p.staging, p.development]) {
             check('white on a top bar', Colors.white, Color.alphaBlend(e.withValues(alpha: .92), sky));
           }

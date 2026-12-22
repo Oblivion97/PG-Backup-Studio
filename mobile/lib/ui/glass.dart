@@ -7,10 +7,13 @@ import 'dart:math';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/physics.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
 import 'kit.dart';
+import 'liquid.dart';
 
 abstract final class Glass {
   /// The setting. Every widget is rebuilt when it changes.
@@ -31,14 +34,19 @@ abstract final class Glass {
   /// How strongly the colours behind the pages show; text over them stays readable.
   static double get aurora => C.now.isDark ? .30 : .34;
   static double get card => .62;
+
+  /// The strongest part of the reflection that runs across all glass. White would not show on white cards.
+  static Color sheen(bool dark, [double by = 1]) => (dark ? Colors.white : const Color(0xff3f5fe6)).withValues(alpha: (dark ? .085 : .065) * by);
   static const night = [Color(0xff3b4df5), Color(0xff7a33d6), Color(0xff0a6cff), Color(0xff0e9f8f)];
   static List<Color> get colours => C.now.isDark ? night : const [Color(0xff8fa2ff), Color(0xffe3a8ff), Color(0xff7fd4ff), Color(0xff9beed6)];
 }
 
-/// Where the light comes from, 0..1 across the screen. It follows how the phone is tilted.
+/// Where the light comes from, 0..1 across the screen. It follows how the phone is tilted, on a spring:
+/// the sensor only says where to go, and every frame moves the light a little.
 class GlassLight extends ValueNotifier<Offset> {
-  GlassLight._() : super(const Offset(.3, .15));
+  GlassLight._() : super(home);
   static final now = GlassLight._();
+  static const home = Offset(.36, .24);
   static const _channel = EventChannel('pgbs/tilt');
   static StreamSubscription<Object?>? _tilt;
 
@@ -46,22 +54,53 @@ class GlassLight extends ValueNotifier<Offset> {
   static bool live = false;
 
   /// Smaller movements are noise of a phone that lies still; the glass can rest.
-  static const still = .015;
+  static const still = .006;
 
   static void follow(bool on) {
     if (!on || !live) {
       _tilt?.cancel();
       _tilt = null;
+      now._usual = null;
     } else {
       _tilt ??= _channel.receiveBroadcastStream().listen((e) {
-        if (e case [final double pitch, final double roll]) now.tilt(pitch, roll);
+        if (e case [final double side, final double raised]) now.tilt(side, raised);
       }, onError: (_) {});
     }
   }
 
-  void tilt(double pitch, double roll) {
-    final to = Offset((.5 + .5 * roll / .6).clamp(0, 1), (.35 + .5 * pitch / .6).clamp(0, 1)), d = to - value;
-    if (!WidgetsBinding.instance.platformDispatcher.accessibilityFeatures.disableAnimations && (d.dx.abs() >= still || d.dy.abs() >= still)) value += d * .18;
+  Offset _to = home, _speed = Offset.zero;
+
+  /// How far the top of the phone is usually raised. People hold it flat or upright, so the light goes
+  /// by the difference, and this follows slowly.
+  double? _usual;
+  late final Ticker _ticker = Ticker(_step);
+  Duration _last = Duration.zero;
+
+  /// [side]: how far the right edge hangs down. [raised]: how far the top is up. In radians.
+  void tilt(double side, double raised) {
+    if (SchedulerBinding.instance.platformDispatcher.accessibilityFeatures.disableAnimations) return;
+    var usual = _usual ?? raised;
+    usual += (raised - usual) * .006;
+    // Turned much further: go along at once, so tilting back shows directly.
+    _usual = usual = usual.clamp(raised - .5, raised + .5);
+    _to = Offset((home.dx + side / .8).clamp(-.25, 1.25), (home.dy - (raised - usual) / .7).clamp(-.35, 1.0));
+    if (!_ticker.isActive && (_to - value).distance > still) {
+      _last = Duration.zero;
+      _ticker.start();
+    }
+  }
+
+  void _step(Duration at) {
+    final dt = min((at - _last).inMicroseconds / 1e6, 1 / 30);
+    _last = at;
+    if (dt <= 0) return;
+    // A little less damping than needed to stop dead: it runs on and settles, like a drop.
+    _speed += ((_to - value) * 110 - _speed * 14.5) * dt;
+    value += _speed * dt;
+    if ((_to - value).distance < .001 && _speed.distance < .01) {
+      _speed = Offset.zero;
+      _ticker.stop();
+    }
   }
 }
 
@@ -92,28 +131,20 @@ class GlassPane extends StatelessWidget {
     }
     return CustomPaint(
       painter: _Shadow(shape, C.now.isDark ? const Color(0x99000000) : const Color(0x3328386e), shadow),
-      child: Stack(
-        fit: StackFit.passthrough,
-        children: [
-          ClipRRect(
-            borderRadius: shape,
-            child: _Lens(
-              route: ModalRoute.of(context),
-              radius: radius,
-              sheet: sheet,
-              blur: blur,
-              dpr: MediaQuery.devicePixelRatioOf(context),
-              dark: C.now.isDark,
-              child: ColoredBox(color: tint, child: child),
-            ),
+      child: Gloss(
+        shape: shape,
+        child: ClipRRect(
+          borderRadius: shape,
+          child: _Lens(
+            route: ModalRoute.of(context),
+            radius: radius,
+            sheet: sheet,
+            blur: blur,
+            dpr: MediaQuery.devicePixelRatioOf(context),
+            dark: C.now.isDark,
+            child: ColoredBox(color: tint, child: child),
           ),
-          // On its own layer: only the light is painted again when the phone tilts.
-          Positioned.fill(
-            child: IgnorePointer(
-              child: RepaintBoundary(child: CustomPaint(painter: _Rim(shape, MediaQuery.sizeOf(context), context))),
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -249,47 +280,97 @@ class _Shadow extends CustomPainter {
   bool shouldRepaint(_Shadow o) => o.shape != shape || o.color != color || o.size != size;
 }
 
-/// Two bright arcs on opposite edges and a faint glint, turned towards the light.
-class _Rim extends CustomPainter {
-  _Rim(this.shape, this.screen, this.context) : dark = C.now.isDark, super(repaint: GlassLight.now);
+/// The light on a piece of glass. All of them share one light and one reflection, which runs across the
+/// screen from piece to piece when the phone tilts, the page scrolls or a sheet rises.
+class Gloss extends StatelessWidget {
+  const Gloss({super.key, required this.child, required this.shape, this.dark, this.strength = 1, this.sheen = 1, this.moves});
+  final Widget child;
+  final BorderRadius shape;
+  final bool? dark;
+  final double strength;
+
+  /// Weaker on strong colours, where white text needs its contrast.
+  final double sheen;
+
+  /// Anything else that carries this piece along.
+  final Listenable? moves;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!Glass.on) return child;
+    final route = ModalRoute.of(context)?.animation, scroll = Scrollable.maybeOf(context)?.position;
+    return Stack(
+      fit: StackFit.passthrough,
+      children: [
+        child,
+        // On its own layer: only the light is painted again, not what lies under it.
+        Positioned.fill(
+          child: IgnorePointer(
+            child: RepaintBoundary(
+              child: CustomPaint(painter: _Shine(shape, MediaQuery.sizeOf(context), context, dark ?? C.now.isDark, strength, sheen, Listenable.merge([GlassLight.now, route, scroll, moves]))),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Two bright arcs on opposite edges that face the light, a glint, and the shared reflection.
+class _Shine extends CustomPainter {
+  const _Shine(this.shape, this.screen, this.context, this.dark, this.strength, this.sheen, Listenable moves) : super(repaint: moves);
   final BorderRadius shape;
   final Size screen;
   final BuildContext context;
   final bool dark;
+  final double strength, sheen;
 
   @override
   void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) return;
     final box = context.mounted ? context.findRenderObject() : null;
     final at = box is RenderBox && box.attached && box.hasSize ? box.localToGlobal(Offset.zero) : Offset.zero;
-    paintShine(canvas, size, shape, Offset(GlassLight.now.value.dx * screen.width, GlassLight.now.value.dy * screen.height) - at, dark);
+    final sun = GlassLight.now.value, light = Offset(sun.dx * screen.width, sun.dy * screen.height) - at;
+    final area = Offset.zero & size, whole = shape.toRRect(area), rim = whole.deflate(.6);
+    Color white(double a) => Colors.white.withValues(alpha: a);
+
+    // Slanted bands in the coordinates of the screen, so neighbours show parts of the same one.
+    final long = screen.shortestSide * 1.35, start = Offset((sun.dx * 1.1 + sun.dy * .7 - .55) * long, 0) - at;
+    Color band(double a) => Glass.sheen(dark, a * sheen);
+    canvas.drawRRect(
+      whole,
+      Paint()
+        ..shader = ui.Gradient.linear(
+          start,
+          start + Offset(long * .94, long * .34),
+          [band(0), band(0), band(1), band(.35), band(.6), band(0), band(0)],
+          const [0, .26, .45, .52, .56, .70, 1],
+          TileMode.repeated,
+        ),
+    );
+    canvas.drawRRect(whole, Paint()..shader = ui.Gradient.radial(light, max(size.width, size.height) * .75, [white((dark ? .09 : .10) * sheen), white(0)]));
+
+    final to = light - size.center(Offset.zero);
+    final pen = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.2;
+    canvas.drawRRect(rim, pen..color = dark ? white(.14 * strength) : const Color(0x24283860));
+    canvas.drawRRect(
+      rim,
+      pen
+        ..color = Colors.white
+        ..shader = SweepGradient(
+          colors: [
+            for (final a in dark ? const [.62, 0.0, 0.0, .32, 0.0, 0.0, .62] : const [.95, 0.0, 0.0, .5, 0.0, 0.0, .95]) white(a * strength),
+          ],
+          stops: const [0, .14, .36, .5, .64, .86, 1],
+          transform: GradientRotation(atan2(to.dy, to.dx)),
+        ).createShader(area),
+    );
   }
 
   @override
-  bool shouldRepaint(_Rim o) => o.shape != shape || o.screen != screen || o.dark != dark;
-}
-
-void paintShine(Canvas canvas, Size size, BorderRadius shape, Offset light, bool dark, {double strength = 1, double? glint}) {
-  final area = Offset.zero & size, rim = shape.toRRect(area).deflate(.6);
-  Color white(double a) => Colors.white.withValues(alpha: a * strength);
-  canvas.drawRRect(
-    shape.toRRect(area),
-    Paint()..shader = ui.Gradient.radial(light, max(size.width, size.height) * .75, [Colors.white.withValues(alpha: (dark ? .09 : .30) * (glint ?? strength)), white(0)]),
-  );
-  final to = light - size.center(Offset.zero);
-  final pen = Paint()
-    ..style = PaintingStyle.stroke
-    ..strokeWidth = 1.2;
-  canvas.drawRRect(rim, pen..color = dark ? white(.14) : const Color(0x24283860));
-  canvas.drawRRect(
-    rim,
-    pen
-      ..color = Colors.white
-      ..shader = SweepGradient(
-        colors: [white(dark ? .55 : .95), white(0), white(0), white(dark ? .28 : .5), white(0), white(0), white(dark ? .55 : .95)],
-        stops: const [0, .14, .36, .5, .64, .86, 1],
-        transform: GradientRotation(atan2(to.dy, to.dx)),
-      ).createShader(area),
-  );
+  bool shouldRepaint(_Shine o) => true;
 }
 
 /// The colour that [Aurora] shows at [at], for the tests that check that text on it can be read.
@@ -303,7 +384,7 @@ Color skyAt(Offset at, Size size) {
   return c;
 }
 
-/// Soft colour for the glass to bend. It never moves, so nothing has to be drawn again.
+/// Soft colour for the glass to bend. It lies deeper than the glass: it shifts a little against the light.
 class Aurora extends StatelessWidget {
   const Aurora({super.key, required this.child});
   final Widget child;
@@ -314,7 +395,16 @@ class Aurora extends StatelessWidget {
       : Stack(
           fit: StackFit.expand,
           children: [
-            RepaintBoundary(child: CustomPaint(painter: _Sky(C.bg, Glass.colours, Glass.aurora))),
+            ClipRect(
+              child: ValueListenableBuilder(
+                valueListenable: GlassLight.now,
+                builder: (_, at, sky) => Transform.translate(
+                  offset: (GlassLight.home - at) * 18,
+                  child: Transform.scale(scale: 1.09, child: sky),
+                ),
+                child: RepaintBoundary(child: CustomPaint(painter: _Sky(C.bg, Glass.colours, Glass.aurora))),
+              ),
+            ),
             child,
           ],
         );
@@ -348,7 +438,7 @@ Widget glassDialog(Widget dialog) => !Glass.on
               ),
             ),
           ),
-          dialog,
+          Rise(sheet: false, child: dialog),
         ],
       );
 
@@ -375,27 +465,74 @@ class _Sky extends CustomPainter {
   bool shouldRepaint(_Sky o) => o.bg != bg || o.alpha != alpha || o.colours != colours;
 }
 
-/// Swells a little under the finger and springs back.
+/// Goes to [to] on a spring, and keeps its speed when that changes on the way.
+class SpringTo extends StatefulWidget {
+  const SpringTo(this.to, {super.key, required this.builder, this.stiffness = 340, this.damping = .6, this.push = 0, this.child});
+  final double to, stiffness, damping;
+
+  /// The speed it starts with, so that a short tap shows too.
+  final double push;
+  final Widget Function(BuildContext context, Animation<double> at, Widget? child) builder;
+  final Widget? child;
+  @override
+  State<SpringTo> createState() => _SpringToState();
+}
+
+class _SpringToState extends State<SpringTo> with SingleTickerProviderStateMixin {
+  late final AnimationController _at;
+
+  @override
+  void initState() {
+    super.initState();
+    _at = AnimationController.unbounded(vsync: this, value: widget.to);
+  }
+
+  @override
+  void didUpdateWidget(SpringTo old) {
+    super.didUpdateWidget(old);
+    if (old.to == widget.to) return;
+    if (!Glass.on || MediaQuery.disableAnimationsOf(context)) {
+      _at.value = widget.to;
+      return;
+    }
+    _at.animateWith(
+      SpringSimulation(SpringDescription.withDampingRatio(mass: 1, stiffness: widget.stiffness, ratio: widget.damping), _at.value, widget.to, _at.velocity + widget.push, snapToEnd: true)
+        ..tolerance = const Tolerance(distance: .0005, velocity: .005),
+    );
+  }
+
+  @override
+  void dispose() {
+    _at.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.builder(context, _at, widget.child);
+}
+
+/// Swells under the finger and wobbles back, like a drop.
 class Swell extends StatelessWidget {
-  const Swell(this.pressed, {super.key, required this.child, this.by = 1.035});
+  const Swell(this.pressed, {super.key, required this.child, this.by = 1.05});
   final bool pressed;
   final double by;
   final Widget child;
 
   @override
-  Widget build(BuildContext context) => !Glass.on || MediaQuery.disableAnimationsOf(context)
-      ? child
-      : AnimatedScale(
-          scale: pressed ? by : 1,
-          duration: Duration(milliseconds: pressed ? 120 : 420),
-          curve: pressed ? Curves.easeOut : Curves.elasticOut,
-          child: child,
-        );
+  Widget build(BuildContext context) => SpringTo(
+    pressed && Glass.on ? by : 1,
+    stiffness: pressed ? 260 : 420,
+    damping: pressed ? .72 : .38,
+    push: pressed ? (by - 1) * 9 : 0,
+    builder: (_, at, child) => ScaleTransition(scale: at, child: child),
+    child: child,
+  );
 }
 
 /// Tells its child when it is held down, and swells meanwhile.
 class Pressable extends StatefulWidget {
-  const Pressable({super.key, required this.builder});
+  const Pressable({super.key, required this.builder, this.by = 1.05});
+  final double by;
   final Widget Function(ValueChanged<bool> down) builder;
   @override
   State<Pressable> createState() => _PressableState();
@@ -404,24 +541,7 @@ class Pressable extends StatefulWidget {
 class _PressableState extends State<Pressable> {
   bool _down = false;
   @override
-  Widget build(BuildContext context) => Swell(_down, child: widget.builder((v) => mounted ? setState(() => _down = v) : null));
-}
-
-/// The rim and glint under a light that stays still: for the many small things, which cost nothing this way.
-class Shine extends CustomPainter {
-  const Shine(this.shape, this.dark, {this.strength = 1, this.glint});
-  final BorderRadius shape;
-  final bool dark;
-  final double strength;
-
-  /// Weaker on strong colours, where white text needs its contrast.
-  final double? glint;
-
-  @override
-  void paint(Canvas canvas, Size size) => paintShine(canvas, size, shape, Offset(size.width * .2, -size.height * .6), dark, strength: strength, glint: glint);
-
-  @override
-  bool shouldRepaint(Shine o) => o.shape != shape || o.dark != dark || o.strength != strength || o.glint != glint;
+  Widget build(BuildContext context) => Swell(_down, by: widget.by, child: widget.builder((v) => mounted ? setState(() => _down = v) : null));
 }
 
 /// A card: tinted like glass, but it bends nothing, so a list can hold hundreds.
@@ -434,8 +554,10 @@ class Frost extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final r = BorderRadius.circular(Glass.round(radius, 8));
-    return CustomPaint(
-      foregroundPainter: Glass.on ? Shine(r, C.now.isDark, strength: .8, glint: color == null ? null : .2) : null,
+    return Gloss(
+      shape: r,
+      strength: .85,
+      sheen: color == null ? 1 : .6,
       child: Material(
         color: Glass.on ? color ?? C.panel.withValues(alpha: Glass.card) : (color ?? C.panel).withAlpha(255),
         borderRadius: r,

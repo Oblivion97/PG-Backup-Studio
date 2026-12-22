@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import '../core/store.dart';
 import 'glass.dart';
 import 'icons.dart';
+import 'liquid.dart';
 
 /// The colours of one theme.
 class Palette {
@@ -325,7 +326,8 @@ ThemeData theme() {
   final base = ThemeData(brightness: C.now.isDark ? Brightness.dark : Brightness.light, fontFamily: 'Inter', colorSchemeSeed: C.blue);
   return base.copyWith(
     scaffoldBackgroundColor: C.bg,
-    splashFactory: InkSparkle.splashFactory,
+    // Glass swells instead.
+    splashFactory: Glass.on ? NoSplash.splashFactory : InkSparkle.splashFactory,
     datePickerTheme: DatePickerThemeData(backgroundColor: _dialogColor, surfaceTintColor: Colors.transparent, shape: _dialog),
     timePickerTheme: TimePickerThemeData(backgroundColor: _dialogColor, shape: _dialog),
     textTheme: base.textTheme.apply(bodyColor: C.text, displayColor: C.text).merge(const TextTheme(bodyLarge: _tight, bodyMedium: _body, bodySmall: _tight, labelLarge: _tight, titleMedium: _tight)),
@@ -384,8 +386,10 @@ class Btn extends StatelessWidget {
       button: true,
       enabled: onTap != null,
       child: Pressable(
-        builder: (down) => CustomPaint(
-          foregroundPainter: Glass.on ? Shine(shape, C.now.isDark, strength: .7, glint: .2) : null,
+        builder: (down) => Gloss(
+          shape: shape,
+          strength: .8,
+          sheen: _kind == _Kind.main || onTap == null ? .3 : .6,
           child: Material(
             color: onTap == null ? C.button : back,
             borderRadius: shape,
@@ -431,25 +435,30 @@ class LinkBtn extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Semantics(
     button: true,
-    child: InkWell(
-      onTap: onTap,
-      child: Container(
-        constraints: const BoxConstraints(minHeight: 44, minWidth: 44),
-        padding: const EdgeInsets.symmetric(horizontal: 6),
-        child: Center(
-          widthFactor: 1,
-          heightFactor: 1,
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (icon != null) ...[AppIcon(icon!, size: size + 4, color: color ?? C.link), const SizedBox(width: 6)],
-              Flexible(
-                child: Text(
-                  label,
-                  style: TextStyle(fontWeight: FontWeight.w600, fontSize: size, color: color ?? C.link),
+    child: Pressable(
+      by: 1.12,
+      builder: (down) => InkWell(
+        onTap: onTap,
+        onHighlightChanged: down,
+        borderRadius: BorderRadius.circular(Glass.round(14, 0)),
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 44, minWidth: 44),
+          padding: const EdgeInsets.symmetric(horizontal: 6),
+          child: Center(
+            widthFactor: 1,
+            heightFactor: 1,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (icon != null) ...[AppIcon(icon!, size: size + 4, color: color ?? C.link), const SizedBox(width: 6)],
+                Flexible(
+                  child: Text(
+                    label,
+                    style: TextStyle(fontWeight: FontWeight.w600, fontSize: size, color: color ?? C.link),
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -478,32 +487,60 @@ class Segments extends StatelessWidget {
   final bool expand;
   @override
   Widget build(BuildContext context) {
-    final parts = [
-      for (final (i, l) in labels.indexed)
-        Semantics(
-          selected: i == index,
-          button: true,
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: () => onPick(i),
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 180),
-              height: 40,
-              padding: const EdgeInsets.symmetric(horizontal: 14),
-              alignment: Alignment.center,
-              decoration: BoxDecoration(color: i == index ? C.picked : C.picked.withAlpha(0), borderRadius: BorderRadius.circular(Glass.round(20, 7))),
-              child: Text(l, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+    final round = BorderRadius.circular(Glass.round(20, 7));
+    final row = Stack(
+      children: [
+        // One piece of glass that slides over to the picked part.
+        Positioned.fill(
+          child: SpringTo(
+            index.toDouble(),
+            stiffness: 300,
+            damping: .68,
+            builder: (_, at, thumb) => AnimatedBuilder(
+              animation: at,
+              builder: (_, thumb) => Align(
+                alignment: Alignment(labels.length < 2 ? 0 : 2 * at.value / (labels.length - 1) - 1, 0),
+                child: FractionallySizedBox(widthFactor: 1 / labels.length, heightFactor: 1, child: thumb),
+              ),
+              child: Gloss(
+                shape: round,
+                strength: .8,
+                sheen: .6,
+                moves: at,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(color: C.picked, borderRadius: round),
+                ),
+              ),
             ),
           ),
         ),
-    ];
+        Row(
+          children: [
+            for (final (i, l) in labels.indexed)
+              Expanded(
+                child: Semantics(
+                  selected: i == index,
+                  button: true,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => onPick(i),
+                    child: Container(
+                      height: 40,
+                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                      alignment: Alignment.center,
+                      child: Text(l, maxLines: 1, softWrap: false, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ],
+    );
     return Container(
       padding: const EdgeInsets.all(3),
       decoration: BoxDecoration(color: C.button, borderRadius: BorderRadius.circular(Glass.round(23, 9))),
-      child: Row(
-        mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min,
-        children: [for (final p in parts) expand ? Expanded(child: p) : p],
-      ),
+      child: expand ? row : IntrinsicWidth(child: row),
     );
   }
 }
@@ -523,7 +560,7 @@ class _EyeState extends State<_Eye> {
   @override
   Widget build(BuildContext context) => widget.build(
     hidden,
-    IconButton(
+    IconBtn(
       tooltip: hidden ? 'Show the password' : 'Hide the password',
       onPressed: () => setState(() => hidden = !hidden),
       icon: AppIcon(Ic.view, on: !hidden),
@@ -687,16 +724,20 @@ class ListRow extends StatelessWidget {
   final VoidCallback? onTap;
   final double minHeight;
   @override
-  Widget build(BuildContext context) => InkWell(
-    onTap: onTap,
-    child: Container(
-      constraints: BoxConstraints(minHeight: minHeight),
-      padding: const EdgeInsets.symmetric(vertical: 8),
-      alignment: Alignment.centerLeft,
-      decoration: BoxDecoration(
-        border: LastRow.at(context) ? null : Border(bottom: BorderSide(color: C.line)),
+  Widget build(BuildContext context) => Pressable(
+    by: 1.025,
+    builder: (down) => InkWell(
+      onTap: onTap,
+      onHighlightChanged: onTap == null ? null : down,
+      child: Container(
+        constraints: BoxConstraints(minHeight: minHeight),
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        alignment: Alignment.centerLeft,
+        decoration: BoxDecoration(
+          border: LastRow.at(context) ? null : Border(bottom: BorderSide(color: C.line)),
+        ),
+        child: child,
       ),
-      child: child,
     ),
   );
 }
@@ -734,14 +775,18 @@ class CardRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.only(bottom: 8),
-    child: Frost(
-      child: InkWell(
-        onTap: onTap,
-        child: Container(
-          constraints: BoxConstraints(minHeight: minHeight),
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-          alignment: Alignment.centerLeft,
-          child: child,
+    child: Pressable(
+      by: 1.02,
+      builder: (down) => Frost(
+        child: InkWell(
+          onTap: onTap,
+          onHighlightChanged: down,
+          child: Container(
+            constraints: BoxConstraints(minHeight: minHeight),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+            alignment: Alignment.centerLeft,
+            child: child,
+          ),
         ),
       ),
     ),
@@ -797,64 +842,67 @@ class CodeBox extends StatelessWidget {
 Future<T?> openSheet<T>(BuildContext context, String title, List<Widget> Function(BuildContext, StateSetter) body, {List<Widget> Function(BuildContext, StateSetter)? foot}) => showModalBottomSheet<T>(
   context: context,
   isScrollControlled: true,
+  sheetAnimationStyle: sheetMotion,
   useSafeArea: true,
   backgroundColor: Colors.transparent,
   elevation: 0,
   // The glass bends what is behind it, so that stays in sight.
   barrierColor: Glass.on ? const Color(0x5c08090b) : const Color(0xa608090b),
-  builder: (_) => StatefulBuilder(
-    builder: (context, set) => GlassPane(
-      sheet: true,
-      radius: Glass.round(30, 12),
-      blur: 14,
-      tint: C.panel.withValues(alpha: C.now.isDark ? .86 : .84),
-      child: Material(
-        type: MaterialType.transparency,
-        child: Padding(
-          padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
-          child: SafeArea(
-            top: false,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Center(
-                  child: Container(
-                    width: 38,
-                    height: 5,
-                    margin: const EdgeInsets.only(top: 9),
-                    decoration: BoxDecoration(color: C.line2, borderRadius: BorderRadius.circular(3)),
-                  ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 4, 14, 4),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Semantics(
-                          header: true,
-                          child: Text(title, style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w600)),
-                        ),
-                      ),
-                      LinkBtn('Close', () => Navigator.pop(context), size: 15),
-                    ],
-                  ),
-                ),
-                Flexible(
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
-                    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: body(context, set)),
-                  ),
-                ),
-                if (foot != null)
-                  Container(
-                    padding: const EdgeInsets.fromLTRB(20, 10, 20, 14),
-                    decoration: BoxDecoration(
-                      border: Border(top: BorderSide(color: C.line)),
+  builder: (_) => Rise(
+    child: StatefulBuilder(
+      builder: (context, set) => GlassPane(
+        sheet: true,
+        radius: Glass.round(30, 12),
+        blur: 14,
+        tint: C.panel.withValues(alpha: C.now.isDark ? .86 : .84),
+        child: Material(
+          type: MaterialType.transparency,
+          child: Padding(
+            padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+            child: SafeArea(
+              top: false,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 38,
+                      height: 5,
+                      margin: const EdgeInsets.only(top: 9),
+                      decoration: BoxDecoration(color: C.line2, borderRadius: BorderRadius.circular(3)),
                     ),
-                    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: foot(context, set)),
                   ),
-              ],
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 4, 14, 4),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Semantics(
+                            header: true,
+                            child: Text(title, style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w600)),
+                          ),
+                        ),
+                        LinkBtn('Close', () => Navigator.pop(context), size: 15),
+                      ],
+                    ),
+                  ),
+                  Flexible(
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: body(context, set)),
+                    ),
+                  ),
+                  if (foot != null)
+                    Container(
+                      padding: const EdgeInsets.fromLTRB(20, 10, 20, 14),
+                      decoration: BoxDecoration(
+                        border: Border(top: BorderSide(color: C.line)),
+                      ),
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: foot(context, set)),
+                    ),
+                ],
+              ),
             ),
           ),
         ),
@@ -902,7 +950,7 @@ class TopBar extends StatelessWidget {
           child: Row(
             children: [
               if (onBack != null)
-                IconButton(
+                IconBtn(
                   onPressed: onBack,
                   tooltip: 'Back',
                   icon: const AppIcon(Ic.back, size: 26, color: Colors.white),
@@ -930,7 +978,7 @@ class TopBar extends StatelessWidget {
                 ),
               ),
               if (onSearch != null)
-                IconButton(
+                IconBtn(
                   onPressed: onSearch,
                   tooltip: 'Find anything',
                   icon: const AppIcon(Ic.search, size: 24, color: Colors.white),
@@ -975,26 +1023,35 @@ class NoteBar extends StatelessWidget {
   const NoteBar(this.note, {super.key});
   final String? note;
   @override
-  Widget build(BuildContext context) => note == null
-      ? const SizedBox.shrink()
-      : Positioned(
-          left: 16,
-          right: 16,
-          bottom: 104 + MediaQuery.paddingOf(context).bottom,
-          child: IgnorePointer(
-            child: Semantics(
-              liveRegion: true,
-              child: GlassPane(
-                tint: C.note.withValues(alpha: .86),
-                radius: Glass.round(20, 8),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
-                  child: Text(note!, style: const TextStyle(fontSize: 14, color: Colors.white)),
+  Widget build(BuildContext context) => Positioned(
+    left: 16,
+    right: 16,
+    bottom: 104 + MediaQuery.paddingOf(context).bottom,
+    child: IgnorePointer(
+      child: AnimatedSwitcher(
+        duration: Duration(milliseconds: Glass.on ? 420 : 0),
+        reverseDuration: Duration(milliseconds: Glass.on ? 180 : 0),
+        switchInCurve: SpringCurve.jelly,
+        switchOutCurve: Curves.easeIn,
+        // Not faded: glass that is partly transparent shows nothing behind it.
+        transitionBuilder: (child, at) => ScaleTransition(scale: at, child: child),
+        child: note == null
+            ? const SizedBox.shrink()
+            : Semantics(
+                key: ValueKey(note),
+                liveRegion: true,
+                child: GlassPane(
+                  tint: C.note.withValues(alpha: .86),
+                  radius: Glass.round(20, 8),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+                    child: Text(note!, style: const TextStyle(fontSize: 14, color: Colors.white)),
+                  ),
                 ),
               ),
-            ),
-          ),
-        );
+      ),
+    ),
+  );
 }
 
 class Letter extends StatelessWidget {

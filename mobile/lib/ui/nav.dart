@@ -167,7 +167,12 @@ class _NavBarState extends State<NavBar> with TickerProviderStateMixin {
                     child: Transform.scale(
                       scaleX: side ? 1 - long * .5 : 1 + long,
                       scaleY: side ? 1 + long : 1 - long * .5,
-                      child: CustomPaint(painter: _Drop(C.now.isDark, C.link)),
+                      child: Gloss(
+                        shape: BorderRadius.circular(min(27, min(w, h) / 2)),
+                        strength: .8,
+                        moves: _place,
+                        child: CustomPaint(painter: _Drop(C.now.isDark, C.link)),
+                      ),
                     ),
                   );
                 },
@@ -211,7 +216,6 @@ class _Drop extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final shape = BorderRadius.circular(min(27, size.shortestSide / 2));
     canvas.drawRRect(shape.toRRect(Offset.zero & size), Paint()..color = dark ? Color.alphaBlend(color.withValues(alpha: .10), const Color(0x1affffff)) : const Color(0x99ffffff));
-    if (Glass.on) paintShine(canvas, size, shape, Offset(size.width * .3, -size.height * .4), dark, strength: .7);
   }
 
   @override
