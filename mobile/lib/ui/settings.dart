@@ -12,7 +12,7 @@ import 'network.dart';
 import 'splash.dart';
 
 /// The same as in pubspec.yaml; a test compares them.
-const appVersion = '0.5.4';
+const appVersion = '0.6.0';
 
 const rowLimits = [100, 500, 1000, 5000, 10000], timeLimits = [30, 60, 300, 900, 0], idleLimits = [5, 10, 15, 30, 60, 120, 0];
 

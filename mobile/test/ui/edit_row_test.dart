@@ -57,6 +57,79 @@ void main() {
     });
   });
 
+  testWidgets('every kind of column has its own input', skip: skipLive != null, (t) async {
+    const db = 'pgbs_test_ui_editkinds';
+    await onPhone(t, db, Env.staging, (p) async {
+      await connect(p);
+      await openFirst(t, p, 'SELECT * FROM samples', '1');
+      await edit(p);
+      await p.shot('kinds-top');
+      Future<void> show(Finder f) async {
+        await t.ensureVisible(f.first);
+        await p.settle();
+      }
+
+      final box = find.byType(Checkbox);
+      expect(t.widget<Checkbox>(box).value, isTrue);
+      await t.tap(box);
+      await p.settle();
+      expect(p.sees('Was true'), isTrue);
+      await t.tap(box);
+      await p.settle();
+      expect(p.sees('Was true'), isFalse, reason: 'back to the saved value');
+      await t.tap(box);
+      await p.type('small  smallint', '40000');
+      expect(p.sees('The largest smallint is 32767'), isTrue);
+      await p.tap('Save');
+      expect(p.sees('small: The largest smallint is 32767'), isTrue);
+      await p.type('small  smallint', '12x');
+      await p.type('small  smallint', '12');
+      await p.type('big  bigint', '9,007,199,254,740,995');
+      await p.type('price  numeric(6,2)', '99.95');
+
+      Finder pick(int n) => find.byTooltip('Pick a date').at(n);
+      await show(pick(0));
+      await t.tap(pick(0));
+      await p.settle();
+      await p.shot('kinds-calendar');
+      await t.tap(find.text('24'));
+      await t.tap(find.text('OK'));
+      await p.settle();
+      expect(p.sees('Was 2026-02-10'), isTrue);
+
+      await show(pick(1));
+      await t.tap(pick(1));
+      await p.settle();
+      await t.tap(find.text('11'));
+      await t.tap(find.text('OK'));
+      await p.settle();
+      await p.shot('kinds-clock');
+      await t.tap(find.text('OK'));
+      await p.settle();
+      await p.shot('kinds-middle');
+
+      await show(find.text('busy'));
+      await t.tap(find.text('busy'));
+      await p.settle();
+      await p.type('doc  jsonb', '{"a": }');
+      expect(p.sees('not valid JSON'), isTrue);
+      await p.type('doc  jsonb', '{"a": 2}');
+      await p.type('code  varchar(5)', 'abcdef');
+      expect(p.sees('At most 5 characters'), isTrue);
+      await p.type('code  varchar(5)', 'xyz');
+      await show(find.text('doc  jsonb', findRichText: true));
+      await p.shot('kinds-bottom');
+      await save(p);
+      expect(p.app.pending, isTrue);
+      await p.tap('Commit');
+      await p.until(() => !p.app.pending, 'commit');
+      expect(
+        await saved(t, db, "SELECT concat_ws('|', ok, small, big, price, day, to_char(at, 'YYYY-MM-DD MI:SS'), clock, mood, code, doc) FROM samples"),
+        'f|12|9007199254740995|99.95|2026-02-24|2026-02-11 30:15|09:15:20|busy|xyz|{"a": 2}',
+      );
+    });
+  });
+
   testWidgets('joins, missing keys and rows that changed meanwhile', skip: skipLive != null, (t) async {
     const db = 'pgbs_test_ui_editjoin';
     await onPhone(t, db, Env.staging, (p) async {

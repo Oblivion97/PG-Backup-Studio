@@ -490,6 +490,32 @@ class _EyeState extends State<_Eye> {
   );
 }
 
+/// The name above a field, with the type behind it.
+class FieldLabel extends StatelessWidget {
+  const FieldLabel(this.label, {super.key, this.extra});
+  final String label;
+  final String? extra;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(bottom: 4),
+    child: Text.rich(
+      TextSpan(
+        text: label,
+        style: extra == null ? null : bold.copyWith(color: C.text),
+        children: [
+          if (extra != null)
+            TextSpan(
+              text: '  $extra',
+              style: TextStyle(color: C.dim, fontWeight: FontWeight.w400),
+            ),
+        ],
+      ),
+      style: dim14,
+    ),
+  );
+}
+
 class Field extends StatelessWidget {
   const Field(
     this.label, {
@@ -505,6 +531,10 @@ class Field extends StatelessWidget {
     this.extra,
     this.autofocus = false,
     this.code = true,
+    this.whole = false,
+    this.formatters,
+    this.onTap,
+    this.action,
   });
   final String label;
   final String? extra, initial, hint;
@@ -514,32 +544,25 @@ class Field extends StatelessWidget {
 
   /// Names, SQL and values: no capitals, no corrections.
   final bool code;
+
+  /// Of a [number]: without a decimal point.
+  final bool whole;
+  final List<TextInputFormatter>? formatters;
+
+  /// Picks the value some other way; the keyboard stays away.
+  final VoidCallback? onTap;
+
+  /// A button inside the field, at the end.
+  final Widget? action;
   final int lines;
 
   @override
-  Widget build(BuildContext context) => secret ? _Eye((hidden, eye) => _build(hidden, eye)) : _build(false, null);
+  Widget build(BuildContext context) => secret ? _Eye((hidden, eye) => _build(hidden, eye)) : _build(false, action);
 
   Widget _build(bool hidden, Widget? eye) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      if (label.isNotEmpty)
-        Padding(
-          padding: const EdgeInsets.only(bottom: 4),
-          child: Text.rich(
-            TextSpan(
-              text: label,
-              style: extra == null ? null : bold.copyWith(color: C.text),
-              children: [
-                if (extra != null)
-                  TextSpan(
-                    text: '  $extra',
-                    style: TextStyle(color: C.dim, fontWeight: FontWeight.w400),
-                  ),
-              ],
-            ),
-            style: dim14,
-          ),
-        ),
+      if (label.isNotEmpty) FieldLabel(label, extra: extra),
       Semantics(
         label: label,
         child: TextFormField(
@@ -557,7 +580,10 @@ class Field extends StatelessWidget {
           smartDashesType: SmartDashesType.disabled,
           smartQuotesType: SmartQuotesType.disabled,
           textCapitalization: code ? TextCapitalization.none : TextCapitalization.sentences,
-          keyboardType: number ? const TextInputType.numberWithOptions(decimal: true, signed: true) : null,
+          keyboardType: number ? TextInputType.numberWithOptions(decimal: !whole, signed: true) : null,
+          inputFormatters: formatters,
+          readOnly: onTap != null,
+          onTap: onTap,
           style: TextStyle(fontSize: 16, color: enabled ? C.text : C.dim),
           decoration: InputDecoration(
             isDense: true,

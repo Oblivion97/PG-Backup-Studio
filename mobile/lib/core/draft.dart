@@ -4,6 +4,7 @@ library;
 import '../pg/catalog.dart';
 import '../pg/sql.dart';
 import '../pg/wire.dart';
+import 'value_kind.dart';
 
 typedef Face = ({String name, String type, bool nullable, String def});
 
@@ -35,6 +36,7 @@ class DraftColumn {
   Face get face => (name: name, type: type, nullable: nullable, def: def);
   bool get changed => orig != null && orig != face;
   bool get isNumber => isNumberType(type);
+  ValueType get kind => ValueType(type, options: options);
   bool get filled => auto || generated;
 
   DraftColumn copy() => DraftColumn(id, name, type, nullable: nullable, def: def, pk: pk, auto: auto, generated: generated, ref: ref, options: options, orig: orig)..dropped = dropped;
@@ -107,7 +109,11 @@ class TableDraft {
   Iterable<DraftColumn> get keys => columns.where((c) => c.pk);
   bool get hasKey => keys.isNotEmpty;
 
-  String value(String? v, DraftColumn c) => v != null && c.isNumber && _number.hasMatch(v) ? v : literal(v);
+  String value(String? v, DraftColumn c) {
+    if (v != null && c.isNumber && _number.hasMatch(v)) return v;
+    if (c.type == 'boolean' && (v == 't' || v == 'f')) return v == 't' ? 'true' : 'false';
+    return literal(v);
+  }
 
   /// A default as typed: a value, or an expression such as now().
   String _default(DraftColumn c) => _expression.hasMatch(c.def) ? c.def : literal(c.def);
@@ -235,11 +241,7 @@ class TableDraft {
     if (c.filled) return null;
     if (missing) return !c.nullable && c.def.isEmpty ? 'Needs a value' : null;
     if (v == null) return c.nullable ? null : 'NULL is not allowed here';
-    final whole = const {'smallint', 'integer', 'bigint'}.contains(c.type);
-    if (whole && !RegExp(r'^-?\d+$').hasMatch(v)) return 'Enter a whole number';
-    if (c.type.startsWith('numeric') && !_number.hasMatch(v) && v.toLowerCase() != 'nan') return 'Enter a number';
-    if (c.type == 'date' && DateTime.tryParse(v) == null) return 'Use YYYY-MM-DD';
-    return null;
+    return c.kind.problem(v);
   }
 }
 
