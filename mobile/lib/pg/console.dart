@@ -36,7 +36,10 @@ class RunOutcome {
 }
 
 class Console {
-  Console(this.config, {Future<PgConnection> Function(PgConfig)? connect}) : _connect = connect ?? PgConnection.connect;
+  Console(this.config, {Future<PgConnection> Function(PgConfig)? connect, this.forgotten = const Duration(minutes: 15)}) : _connect = connect ?? PgConnection.connect;
+
+  /// A phone that is put away must not keep rows locked: after this long the server undoes open changes itself.
+  final Duration forgotten;
 
   final PgConfig config;
   final Future<PgConnection> Function(PgConfig) _connect;
@@ -54,7 +57,9 @@ class Console {
     _conn = null;
     _pending = false;
     _timeoutSet = null;
-    return _conn = await _connect(config);
+    final fresh = await _connect(config);
+    await fresh.run('SET idle_in_transaction_session_timeout = ${forgotten.inMilliseconds}');
+    return _conn = fresh;
   }
 
   Future<RunOutcome> run(String sql, {required bool canEdit, int maxRows = 1000, Duration timeout = Duration.zero}) async {

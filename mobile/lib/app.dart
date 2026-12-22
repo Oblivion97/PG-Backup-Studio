@@ -37,7 +37,7 @@ class PasswordNeeded implements Exception {
   final bool wrong;
 }
 
-class AppState extends ChangeNotifier with WidgetsBindingObserver {
+class AppState extends ChangeNotifier {
   AppState(this.store) {
     tabs.add(QueryTab('Query 1', ''));
   }

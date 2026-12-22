@@ -42,7 +42,7 @@ class _TablePageState extends State<TablePage> {
   late TableDraft draft = table == null ? TableDraft.create() : TableDraft(table, const []);
   late bool onRows = table != null && !widget.structure;
   final List<Filter> filters = [];
-  String? sortBy, loadError, note;
+  String? sortBy, loadError;
   bool sortDesc = false, loading = false, more = false, applying = false;
   int? total;
   int _load = 0;

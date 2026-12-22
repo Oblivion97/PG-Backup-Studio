@@ -454,7 +454,7 @@ class _QueryPageState extends State<QueryPage> {
       Text(
         [
           if (n > 0 || t.current!.result!.changed != null) '${count(n)} changed.' else '${t.current!.result!.tag}.',
-          if (app.pending && o.wrote) 'Check the result with another query, then commit or undo.' else if (o.savedNow) 'This kind of statement is saved at once.',
+          if (app.pending && o.wrote) 'Check the result with another query, then commit or undo. After 15 idle minutes the server undoes it.' else if (o.savedNow) 'This kind of statement is saved at once.',
         ].join(' '),
         style: const TextStyle(color: C.dim),
       ),

@@ -15,6 +15,24 @@ const setup = [
 
 void main() {
   test(
+    'forgotten changes are undone by the server',
+    () => withDatabase('pgbs_test_m_idle', setup, (cfg) async {
+      final c = Console(cfg, forgotten: const Duration(milliseconds: 300)), eye = await PgConnection.connect(cfg);
+      expect((await c.run('DELETE FROM t', canEdit: true)).changedRows, 2);
+      await Future<void>.delayed(const Duration(milliseconds: 900));
+      // The rows are free again for everybody else.
+      expect((await eye.run('UPDATE t SET v = v')).changed, 2);
+      await expectLater(c.commit(), throwsA(isA<Exception>()));
+      expect(c.pending, false);
+      expect((await eye.run('SELECT count(*) FROM t')).rows.single.single, '2');
+      expect((await c.run('SELECT 1', canEdit: true)).error, null, reason: 'it connects again');
+      await c.close();
+      await eye.close();
+    }),
+    skip: skipLive,
+  );
+
+  test(
     'read only is kept by the server',
     () => withDatabase('pgbs_test_m_ro', setup, (cfg) async {
       final c = Console(cfg), eye = await PgConnection.connect(cfg);
