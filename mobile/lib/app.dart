@@ -282,10 +282,58 @@ class AppState extends ChangeNotifier {
       t.failure = '$e';
       store.remember(HistoryItem(sql.trim(), DateTime.now(), clock.elapsedMilliseconds, false));
     } finally {
+      _restoreCells();
       notifyListeners();
       _lockIfDue();
     }
     return false;
+  }
+
+  /// Runs one statement for a row popup, on the connection of the query console so that open changes are seen.
+  /// The result on the screen stays. A change waits for Commit or Undo like any other.
+  Future<PgResult> runForRow(String sql, {bool oneRow = false}) async {
+    final c = console;
+    if (c == null) throw PgLost('Connect to a server first.');
+    _runs++;
+    final future = c.run(
+      sql,
+      canEdit: canEdit,
+      maxRows: 2,
+      timeout: Duration(seconds: store.timeoutS),
+      oneRow: oneRow,
+    );
+    notifyListeners();
+    try {
+      final r = await future;
+      if (r.refused != null) throw PgError.message(r.refused!);
+      if (r.needsUnlock) throw PgError.message('Turn on editing first.');
+      if (r.error != null) throw r.error!;
+      if (r.wrote) store.remember(HistoryItem(sql, DateTime.now(), r.ms, true));
+      return r.results.single.result!;
+    } finally {
+      _restoreCells();
+      notifyListeners();
+      _lockIfDue();
+    }
+  }
+
+  final List<VoidCallback> _cells = [];
+
+  /// Shows an edited row in [r]; Undo, or a lost connection, brings the old one back.
+  void showEdited(PgResult r, int row, List<String?> now) {
+    final old = r.rows[row];
+    r.rows[row] = now;
+    _cells.add(() => r.rows[row] = old);
+    notifyListeners();
+  }
+
+  /// Without open changes on the server, edited cells would show what is not there.
+  void _restoreCells() {
+    if (pending) return;
+    for (final back in _cells.reversed) {
+      back();
+    }
+    _cells.clear();
   }
 
   static int _bestResult(RunOutcome r) {
@@ -335,7 +383,10 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> commit() => _end((c) => c.commit(), 'Changes committed');
+  Future<void> commit() => _end((c) async {
+    await c.commit();
+    _cells.clear();
+  }, 'Changes committed');
   Future<void> undo() => _end((c) => c.undo(), 'Changes undone');
 
   Future<void> _end(Future<void> Function(Console) f, String done) async {
@@ -354,6 +405,7 @@ class AppState extends ChangeNotifier {
         ..outcome = null
         ..showResults = true;
     }
+    _restoreCells();
     notifyListeners();
     _lockIfDue();
   }

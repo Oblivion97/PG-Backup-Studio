@@ -5,13 +5,17 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../app.dart';
+import '../core/draft.dart';
+import '../core/origin.dart';
 import '../core/store.dart';
 import '../core/suggest.dart';
 import '../pg/catalog.dart';
 import '../pg/sql.dart';
+import '../pg/wire.dart';
 import 'editor.dart';
 import 'grid.dart';
 import 'kit.dart';
+import 'row_fields.dart';
 import 'settings.dart';
 import 'table.dart';
 
@@ -555,47 +559,169 @@ class _QueryPageState extends State<QueryPage> {
   }
 
   void _openRow(QueryTab t, List<int> order, int start) {
-    final r = t.current!.result!;
-    var i = start;
+    final r = t.current!.result!, sources = rowSources(r, app.catalog);
+    var i = start, busy = false;
+    RowSource? from;
+    RowForm? form;
+    String? error;
+    var differs = false;
+
+    Future<void> edit(BuildContext context, StateSetter set, RowSource s) async {
+      if (!app.canEdit && !(await _askUnlock(context, app, 'Turn on editing for this connection first.'))) return;
+      if (!context.mounted) return;
+      set(() {
+        busy = true;
+        error = null;
+      });
+      try {
+        final shown = r.rows[order[i]], now = await app.runForRow(s.select(shown));
+        if (now.rows.isEmpty) throw PgError.message('This row is no longer in ${s.table.label}.');
+        final draft = TableDraft(s.table, const []), row = now.rows.single;
+        final orig = {for (final (n, c) in draft.columns.indexed) c.id: row[n]};
+        differs = s.cells.entries.any((x) => shown[x.key] != row[s.table.columns.indexWhere((c) => c.name == x.value)]);
+        from = s;
+        form = RowForm(draft, orig, orig: orig);
+      } catch (e) {
+        error = '$e';
+      }
+      busy = false;
+      if (context.mounted) set(() {});
+    }
+
+    Future<void> save(BuildContext context, StateSetter set) async {
+      final s = from!, f = form!, p = f.problem();
+      if (p != null) return set(() => error = p);
+      final row = DraftRow('r', f.values, orig: f.orig);
+      f.draft.rows
+        ..clear()
+        ..add(row);
+      final changes = f.draft.changes();
+      if (changes.isEmpty) return set(() => form = null);
+      final sql = '${changes.single.sql}\nRETURNING *';
+      if (!await _allowed(context, app, sql) || !context.mounted) return;
+      set(() {
+        busy = true;
+        error = null;
+      });
+      try {
+        final now = await app.runForRow(sql, oneRow: true);
+        final after = {for (final (n, c) in now.columns.indexed) c.name: now.rows.single[n]};
+        final before = {for (final c in f.columns) c.name: f.orig![c.id]};
+        for (final (n, x) in r.rows.indexed.toList()) {
+          if (s.keys.entries.any((k) => x[k.value] != before[k.key])) continue;
+          // A cell that did not match the row belongs to another row of the same table.
+          app.showEdited(r, n, [for (final (c, v) in x.indexed) s.cells.containsKey(c) && v == before[s.cells[c]] ? after[s.cells[c]] : v]);
+        }
+        if (context.mounted) Navigator.pop(context);
+        app.say('Row changed. Commit to keep it.');
+      } catch (e) {
+        error = '$e';
+        busy = false;
+        if (context.mounted) set(() {});
+      }
+    }
+
     openSheet<void>(
       context,
       'Row',
-      (context, set) => [
-        Text('${digits(i + 1)} of ${digits(order.length)}', style: dim14),
-        for (final (c, col) in r.columns.indexed)
-          ListRow(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+      (context, set) => form != null
+          ? [
+              Text('From ${from!.table.label}', style: dim14),
+              if (differs)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text('Some values differ from the result: the row has changed since, or the query mixes rows. This is the row as it is now.', style: TextStyle(fontSize: 14, color: C.amber)),
+                ),
+              const SizedBox(height: 12),
+              ...form!.fields(
+                editable: !busy,
+                change: (f) => set(() {
+                  f();
+                  error = null;
+                }),
+              ),
+            ]
+          : [
+              Text('${digits(i + 1)} of ${digits(order.length)}', style: dim14),
+              for (final (c, col) in r.columns.indexed)
+                ListRow(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(col.name, style: mono.copyWith(fontSize: 13, color: C.dim)),
+                      SelectableText(r.rows[order[i]][c] ?? 'NULL', style: TextStyle(fontSize: 17, color: r.rows[order[i]][c] == null ? C.faint : C.text)),
+                    ],
+                  ),
+                ),
+            ],
+      foot: (context, set) {
+        if (form != null) {
+          return [
+            ErrorLine(error),
+            Row(
               children: [
-                Text(col.name, style: mono.copyWith(fontSize: 13, color: C.dim)),
-                SelectableText(r.rows[order[i]][c] ?? 'NULL', style: TextStyle(fontSize: 17, color: r.rows[order[i]][c] == null ? C.faint : C.text)),
+                Expanded(
+                  child: Btn(
+                    'Cancel',
+                    busy
+                        ? app.cancel
+                        : () => set(() {
+                            form = null;
+                            error = null;
+                          }),
+                    height: 52,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(child: Btn.main(busy ? 'Saving…' : 'Save', busy ? null : () => save(context, set))),
               ],
             ),
-          ),
-      ],
-      foot: (context, set) => [
-        Row(
-          children: [
-            Expanded(child: Btn('Previous', i == 0 ? null : () => set(() => i--), height: 50, padding: 6)),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Btn(
-                'Copy JSON',
-                () {
-                  final list = toJsonText(r.columns, [r.rows[order[i]]]);
-                  Clipboard.setData(ClipboardData(text: list));
-                  Navigator.pop(context);
-                  app.say('Row copied as JSON');
-                },
-                height: 50,
-                padding: 6,
+          ];
+        }
+        final here = [
+          for (final s in sources.found)
+            if (s.has(r.rows[order[i]])) s,
+        ];
+        return [
+          ErrorLine(error),
+          if (here.isEmpty)
+            Text(sources.found.isEmpty ? sources.why : 'There is no ${sources.found.first.table.label} row behind this line.', style: dim14)
+          else
+            for (final (n, s) in here.indexed) ...[
+              if (n > 0) const SizedBox(height: 8),
+              Btn.main(
+                busy
+                    ? 'Loading…'
+                    : here.length == 1
+                    ? 'Edit row'
+                    : 'Edit ${s.table.label}',
+                busy || app.running ? null : () => edit(context, set, s),
               ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(child: Btn('Next', i == order.length - 1 ? null : () => set(() => i++), height: 50, padding: 6)),
-          ],
-        ),
-      ],
+            ],
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(child: Btn('Previous', i == 0 || busy ? null : () => set(() => i--), height: 50, padding: 6)),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Btn(
+                  'Copy JSON',
+                  () {
+                    final list = toJsonText(r.columns, [r.rows[order[i]]]);
+                    Clipboard.setData(ClipboardData(text: list));
+                    Navigator.pop(context);
+                    app.say('Row copied as JSON');
+                  },
+                  height: 50,
+                  padding: 6,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(child: Btn('Next', i == order.length - 1 || busy ? null : () => set(() => i++), height: 50, padding: 6)),
+            ],
+          ),
+        ];
+      },
     );
   }
 }
@@ -620,29 +746,37 @@ class _Key extends StatelessWidget {
 
 Future<void> runQuery(BuildContext context, AppState app, {String? sql}) async {
   final text = sql ?? app.runText;
-  List<SqlStatement> list;
-  try {
-    list = splitSql(text);
-  } on FormatException catch (e) {
-    return app.say(e.message);
-  }
-  if (list.isEmpty) return app.say('Type a query first');
-  final writes = list.where(isWrite).toList();
-  if (writes.isNotEmpty && !list.any(isTxControl)) {
-    if (!app.canEdit && !(await _askUnlock(context, app))) return;
-    if (!context.mounted) return;
-    final risks = {for (final s in writes) riskOf(s)}.nonNulls.toList();
-    if ((app.env == Env.production || risks.isNotEmpty) && !(await _guard(context, app, text.trim(), risks, list.any(runsAlone)))) return;
-  }
+  if (!await _allowed(context, app, text)) return;
   // The server found a change that the text did not show, such as a function that writes.
   if (await app.run(text) && context.mounted && await _askUnlock(context, app)) await app.run(text);
 }
 
-Future<bool> _askUnlock(BuildContext context, AppState app) async =>
+/// Asks what must be asked before [text] runs; false when it must not run.
+Future<bool> _allowed(BuildContext context, AppState app, String text) async {
+  List<SqlStatement> list;
+  try {
+    list = splitSql(text);
+  } on FormatException catch (e) {
+    app.say(e.message);
+    return false;
+  }
+  if (list.isEmpty) {
+    app.say('Type a query first');
+    return false;
+  }
+  final writes = list.where(isWrite).toList();
+  if (writes.isEmpty || list.any(isTxControl)) return true;
+  if (!app.canEdit && !(await _askUnlock(context, app))) return false;
+  if (!context.mounted) return false;
+  final risks = {for (final s in writes) riskOf(s)}.nonNulls.toList();
+  return (app.env != Env.production && risks.isEmpty) || await _guard(context, app, text.trim(), risks, list.any(runsAlone));
+}
+
+Future<bool> _askUnlock(BuildContext context, AppState app, [String why = 'This statement changes data. Turn on editing for this connection first.']) async =>
     await openSheet<bool>(
       context,
       '${app.env.label} is read only',
-      (_, _) => [Text('This statement changes data. Turn on editing for this connection first.', style: TextStyle(color: C.dim)), SizedBox(height: 8)],
+      (_, _) => [Text(why, style: TextStyle(color: C.dim)), SizedBox(height: 8)],
       foot: (context, _) => [
         Btn(
           app.env == Env.production ? 'Allow changes for ${app.store.editMinutes} minutes' : 'Allow changes',

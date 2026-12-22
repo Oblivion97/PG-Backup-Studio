@@ -16,7 +16,7 @@ Change shared code on `android`, then merge it into `ios`: `git switch ios && gi
 ## Layout
 
 - `lib/pg`: the PostgreSQL protocol, SQL tools, the console session and the catalog
-- `lib/core`: table edits, suggestions, storage, plain-words questions
+- `lib/core`: table edits, suggestions, storage, finding the table row behind a result
 - `lib/ui`, `lib/app.dart`: the screens and their state
 
 ## Settings
@@ -33,6 +33,8 @@ in every theme. Never keep a `C.` colour in a constant: it would not follow the 
 - A Production server opens read only, and the server itself enforces it (`BEGIN READ ONLY`).
 - Changes stay open until Commit or Undo. Statements that PostgreSQL cannot undo, such as
   `VACUUM`, are saved at once, and the app says so first.
+- A row in a query result can be edited when the result holds the whole primary key of its table. The
+  row is read again first, and the change must hit exactly that one row.
 - On Production every change asks for the database name. Risky statements ask everywhere.
 - Passwords are kept in the Android key store or the iOS keychain.
 - The app connects only to the database servers you add. It uses no AI or other online service.

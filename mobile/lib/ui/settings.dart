@@ -9,7 +9,7 @@ import '../pg/catalog.dart';
 import 'kit.dart';
 
 /// The same as in pubspec.yaml; a test compares them.
-const appVersion = '0.2.1';
+const appVersion = '0.3.0';
 
 const rowLimits = [100, 500, 1000, 5000, 10000], timeLimits = [30, 60, 300, 900, 0];
 

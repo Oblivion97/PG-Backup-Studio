@@ -5,9 +5,25 @@ import 'sql.dart';
 import 'wire.dart';
 
 class ColumnInfo {
-  ColumnInfo(this.name, this.type, {this.required = false, this.def = '', this.pk = false, this.auto = false, this.generated = false, this.ref, this.refTable, this.refColumn, this.options});
+  ColumnInfo(
+    this.name,
+    this.type, {
+    this.required = false,
+    this.def = '',
+    this.pk = false,
+    this.auto = false,
+    this.generated = false,
+    this.number = 0,
+    this.ref,
+    this.refTable,
+    this.refColumn,
+    this.options,
+  });
   final String name, type, def;
   final bool required, pk, generated;
+
+  /// Its place in the table, as results report it.
+  final int number;
 
   /// Numbered by the database.
   final bool auto;
@@ -85,7 +101,7 @@ class Catalog {
     final cols = await c.run(
       'SELECT a.attrelid, a.attname, format_type(a.atttypid, a.atttypmod), a.attnotnull, pg_get_expr(d.adbin, d.adrelid),'
       ' COALESCE(a.attnum = ANY(k.conkey), false), a.attidentity, a.attgenerated,'
-      " CASE WHEN t.typtype = 'e' THEN (SELECT string_agg(e.enumlabel, E'\\x01' ORDER BY e.enumsortorder) FROM pg_enum e WHERE e.enumtypid = t.oid) END"
+      " CASE WHEN t.typtype = 'e' THEN (SELECT string_agg(e.enumlabel, E'\\x01' ORDER BY e.enumsortorder) FROM pg_enum e WHERE e.enumtypid = t.oid) END, a.attnum"
       ' FROM pg_attribute a JOIN pg_type t ON t.oid = a.atttypid'
       ' LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum'
       " LEFT JOIN pg_constraint k ON k.conrelid = a.attrelid AND k.contype = 'p'"
@@ -104,6 +120,7 @@ class Catalog {
           auto: (r[6] ?? '').isNotEmpty || serial,
           generated: generated,
           options: r[8]?.split('\x01'),
+          number: int.parse(r[9]!),
         ),
       );
     }

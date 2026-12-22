@@ -62,7 +62,8 @@ class Console {
     return _conn = fresh;
   }
 
-  Future<RunOutcome> run(String sql, {required bool canEdit, int maxRows = 1000, Duration timeout = Duration.zero}) async {
+  /// With [oneRow] a statement that does not change exactly one row counts as an error and is undone.
+  Future<RunOutcome> run(String sql, {required bool canEdit, int maxRows = 1000, Duration timeout = Duration.zero, bool oneRow = false}) async {
     if (running) return RunOutcome(refused: 'A query is still running.');
     final List<SqlStatement> list;
     try {
@@ -90,19 +91,19 @@ class Console {
         _timeoutSet = timeout;
       }
       if (alone) {
-        final r = await _each(conn, list, maxRows);
+        final r = await _each(conn, list, maxRows, oneRow);
         return RunOutcome(results: r, wrote: true, savedNow: true, ms: clock.elapsedMilliseconds);
       }
       if (_pending) {
         await conn.run('SAVEPOINT pgbs_run');
-        final r = await _each(conn, list, maxRows);
+        final r = await _each(conn, list, maxRows, oneRow);
         if (r.last.error != null) await conn.run('ROLLBACK TO SAVEPOINT pgbs_run');
         await conn.run('RELEASE SAVEPOINT pgbs_run');
         return RunOutcome(results: r, wrote: writes, ms: clock.elapsedMilliseconds);
       }
       for (var write = writes; ; write = true) {
         await conn.run(write ? 'BEGIN' : 'BEGIN READ ONLY');
-        final r = await _each(conn, list, maxRows);
+        final r = await _each(conn, list, maxRows, oneRow);
         final e = r.last.error;
         if (e != null) {
           await conn.run('ROLLBACK');
@@ -131,12 +132,13 @@ class Console {
     }
   }
 
-  Future<List<StatementResult>> _each(PgConnection conn, List<SqlStatement> list, int maxRows) async {
+  Future<List<StatementResult>> _each(PgConnection conn, List<SqlStatement> list, int maxRows, bool oneRow) async {
     final out = <StatementResult>[];
     for (final st in list) {
       final clock = Stopwatch()..start();
       try {
         final r = await conn.run(st.text, maxRows: maxRows);
+        if (oneRow && r.changed != 1) throw PgError.message('The row was changed or deleted by someone else since you opened it. Nothing was saved.');
         out.add(StatementResult(st.text, clock.elapsedMilliseconds, result: r));
       } on PgError catch (e) {
         final at = e.position;

@@ -11,6 +11,7 @@ import '../pg/sql.dart';
 import '../pg/wire.dart';
 import 'grid.dart';
 import 'kit.dart';
+import 'row_fields.dart';
 
 void openTable(BuildContext context, AppState app, TableInfo t, {bool structure = false}) => Navigator.of(context).push(
   MaterialPageRoute<void>(
@@ -547,12 +548,8 @@ class _TablePageState extends State<TablePage> {
 
   void _openRow(DraftRow? row) {
     var source = row;
-    var values = <String, String?>{...?row?.values};
-    var controllers = <String, TextEditingController>{};
     String? error;
-    final live = draft.live.toList();
-    void fill() => controllers = {for (final c in live) c.id: TextEditingController(text: values[c.id] ?? '')};
-    fill();
+    var form = RowForm(draft, {...?row?.values}, orig: row?.orig);
     openSheet<void>(
       context,
       row == null
@@ -562,68 +559,13 @@ class _TablePageState extends State<TablePage> {
           : 'Row',
       (context, set) {
         final fresh = source == null || source!.isNew, editable = canEdit && !isView && (fresh || draft.hasKey) && !(source?.deleted ?? false);
-        return [
-          for (final c in live)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 14),
-              child: () {
-                final off = !editable || c.filled || (c.pk && !fresh);
-                final v = values[c.id], has = values.containsKey(c.id);
-                final bad = off || !has ? null : draft.problem(c, v);
-                final old = !fresh && c.orig != null && v != source!.orig![c.id] ? 'Was ${source!.orig![c.id] ?? 'NULL'}' : null;
-                void put(String? x) => set(() {
-                  values[c.id] = x;
-                  error = null;
-                  if (controllers[c.id]!.text != (x ?? '')) controllers[c.id]!.text = x ?? '';
-                });
-                final options = c.options ?? (c.type == 'boolean' ? const ['true', 'false'] : null);
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [
-                        Expanded(
-                          child: Field(
-                            c.name,
-                            extra: c.type,
-                            controller: controllers[c.id],
-                            enabled: !off,
-                            number: c.isNumber,
-                            lines: c.type == 'text' && (v?.contains('\n') ?? false) || c.type.startsWith('json') ? 3 : 1,
-                            hint: has && v == null
-                                ? 'NULL'
-                                : c.filled
-                                ? 'Filled in by the database'
-                                : c.def.isNotEmpty
-                                ? 'Default: ${c.def}'
-                                : c.nullable
-                                ? 'NULL'
-                                : null,
-                            onChanged: (x) => set(() {
-                              values[c.id] = x;
-                              error = null;
-                            }),
-                          ),
-                        ),
-                        if (c.nullable && !off) ...[const SizedBox(width: 8), Choice('NULL', has && v == null, () => put(null))],
-                      ],
-                    ),
-                    if (options != null && !off)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 8),
-                        child: Wrap(spacing: 6, runSpacing: 6, children: [for (final o in options) Choice(o, v == o || (c.type == 'boolean' && v == o[0]), () => put(o))]),
-                      ),
-                    if (bad != null || old != null)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 3),
-                        child: Text(bad ?? old!, style: TextStyle(fontSize: 14, color: bad != null ? C.error : C.amber)),
-                      ),
-                  ],
-                );
-              }(),
-            ),
-        ];
+        return form.fields(
+          editable: editable,
+          change: (f) => set(() {
+            f();
+            error = null;
+          }),
+        );
       },
       foot: (context, set) {
         void done(VoidCallback f) {
@@ -654,10 +596,10 @@ class _TablePageState extends State<TablePage> {
                   () => set(() {
                     source = null;
                     error = null;
-                    for (final c in live.where((c) => c.filled)) {
-                      values.remove(c.id);
-                    }
-                    fill();
+                    form = RowForm(draft, {
+                      for (final c in form.columns)
+                        if (!c.filled && form.values.containsKey(c.id)) c.id: form.values[c.id],
+                    });
                   }),
                   height: 52,
                 ),
@@ -665,12 +607,9 @@ class _TablePageState extends State<TablePage> {
               ],
               Expanded(
                 child: Btn.main(source == null ? 'Keep row' : 'Keep edit', () {
-                  for (final c in live) {
-                    if (c.pk && !fresh) continue;
-                    final p = draft.problem(c, values[c.id], missing: fresh && !values.containsKey(c.id));
-                    if (p != null) return set(() => error = '${c.name}: $p');
-                  }
-                  done(() => source == null ? draft.rows.insert(0, DraftRow(draft.nextId(), values)) : source!.values = values);
+                  final p = form.problem();
+                  if (p != null) return set(() => error = p);
+                  done(() => source == null ? draft.rows.insert(0, DraftRow(draft.nextId(), form.values)) : source!.values = form.values);
                 }),
               ),
             ],

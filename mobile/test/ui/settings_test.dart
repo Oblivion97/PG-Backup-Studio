@@ -97,7 +97,7 @@ void main() {
       await p.shot('settings-end');
       await p.tap('Open source licences');
       await p.settle();
-      expect(p.sees('0.2.1'), isTrue);
+      expect(p.sees('0.3.0'), isTrue);
     });
   });
 
