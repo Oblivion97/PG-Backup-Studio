@@ -11,7 +11,7 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-/** Passwords and the API key, encrypted with a key that never leaves the phone's key store. */
+/** Passwords, encrypted with a key that never leaves the phone's key store. */
 class Secrets(context: Context) {
     private val prefs = context.getSharedPreferences("secrets", Context.MODE_PRIVATE)
 

@@ -34,8 +34,8 @@ in every theme. Never keep a `C.` colour in a constant: it would not follow the 
 - Changes stay open until Commit or Undo. Statements that PostgreSQL cannot undo, such as
   `VACUUM`, are saved at once, and the app says so first.
 - On Production every change asks for the database name. Risky statements ask everywhere.
-- Passwords and the API key are kept in the Android key store or the iOS keychain.
-- "Ask in plain words" sends the question with table and column names to Anthropic, never rows.
+- Passwords are kept in the Android key store or the iOS keychain.
+- The app connects only to the database servers you add. It uses no AI or other online service.
 
 ## Build and test
 

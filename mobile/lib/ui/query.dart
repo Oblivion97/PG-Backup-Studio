@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../app.dart';
-import '../core/ask.dart';
 import '../core/store.dart';
 import '../core/suggest.dart';
 import '../pg/catalog.dart';
@@ -154,7 +153,7 @@ class _QueryPageState extends State<QueryPage> {
   }
 
   Widget _actions(QueryTab t, {bool low = false}) => Container(
-    width: low ? 330 : null,
+    width: low ? 260 : null,
     padding: low ? const EdgeInsets.fromLTRB(8, 0, 8, 0) : const EdgeInsets.fromLTRB(12, 10, 12, 10),
     decoration: low
         ? null
@@ -163,8 +162,6 @@ class _QueryPageState extends State<QueryPage> {
           ),
     child: Row(
       children: [
-        Btn('Ask', () => openAsk(context, app), height: low ? 44 : 52),
-        const SizedBox(width: 8),
         Btn('Tools', () => openTools(context, app), height: low ? 44 : 52),
         const SizedBox(width: 8),
         Expanded(
@@ -773,76 +770,6 @@ void _save(BuildContext context, AppState app) {
   );
 }
 
-void openAsk(BuildContext context, AppState app, {String question = ''}) {
-  final q = TextEditingController(text: question), key = TextEditingController();
-  String? error;
-  var busy = false;
-  bool? hasKey;
-  final from = app.server;
-  openSheet<void>(
-    context,
-    'Ask in plain words',
-    (context, set) {
-      if (hasKey == null) {
-        app.store.native.readSecret(askSecret).then((k) {
-          if (context.mounted) set(() => hasKey = k != null);
-        });
-      }
-      return [
-        Field('What do you want to know?', controller: q, lines: 3, code: false),
-        const SizedBox(height: 10),
-        if (hasKey == false) ...[
-          Field('Your Claude API key', controller: key, secret: true, hint: 'sk-ant-…'),
-          const SizedBox(height: 10),
-          Text('The key is kept in the phone’s secure storage. Your Claude Console account pays for each question.', style: dim14),
-          const SizedBox(height: 10),
-        ],
-        Text('Sends your question with table and column names to Anthropic. Rows never leave the phone. You review the SQL before it runs.', style: dim14),
-        if (hasKey ?? false)
-          Align(
-            alignment: Alignment.centerLeft,
-            child: LinkBtn('Remove the API key', () async {
-              await app.store.native.writeSecret(askSecret, null);
-              if (context.mounted) set(() => hasKey = false);
-            }),
-          ),
-      ];
-    },
-    foot: (context, set) => [
-      ErrorLine(error),
-      Btn.main(
-        busy ? 'Writing…' : 'Write the SQL',
-        busy || hasKey == null
-            ? null
-            : () async {
-                if (app.server == null) return set(() => error = 'Connect to a server first.');
-                if (q.text.trim().isEmpty) return set(() => error = 'Type a question first.');
-                if (hasKey == false && key.text.trim().isEmpty) return set(() => error = 'Enter an API key first.');
-                set(() {
-                  busy = true;
-                  error = null;
-                });
-                try {
-                  final k = hasKey! ? (await app.store.native.readSecret(askSecret))! : key.text.trim();
-                  final sql = await askForSql(k, q.text.trim(), app.catalog);
-                  if (!hasKey!) await app.store.native.writeSecret(askSecret, k);
-                  if (!context.mounted || app.server != from) return;
-                  Navigator.pop(context);
-                  app.openTab('From question', sql);
-                } catch (e) {
-                  if (context.mounted) {
-                    set(() {
-                      busy = false;
-                      error = '$e';
-                    });
-                  }
-                }
-              },
-      ),
-    ],
-  );
-}
-
 void openSearch(BuildContext context, AppState app) {
   var q = '';
   openSheet<void>(context, 'Find anything', (context, set) {
@@ -859,7 +786,6 @@ void openSearch(BuildContext context, AppState app) {
       for (final x in app.store.saved) (x.title, 'Saved query', () => app.openTab(x.title, x.sql)),
       for (final x in app.store.history) (flat(x.sql), 'History', () => app.openTab('From history', x.sql)),
       ('Start a new table', 'Action', () => openNewTable(nav.currentContext!, app)),
-      ('Ask in plain words', 'Action', () => openAsk(nav.currentContext!, app)),
       ('Settings', 'Action', () => app.update(() => app.nav = Nav.settings)),
       ('Query tools', 'Action', () => openTools(nav.currentContext!, app)),
       for (final s in app.store.servers) ('Connect to ${s.name}', s.env.label, () => connectTo(nav.currentContext!, app, s)),

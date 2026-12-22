@@ -112,9 +112,7 @@ void main() {
       await p.type('Tables, columns, queries and actions', 'cust');
       await p.shot('find');
       await p.tap('Close');
-      await p.tap('Ask');
-      await p.shot('ask');
-      await p.tap('Close');
+      expect(find.text('Ask'), findsNothing);
       await p.tap('Servers');
       await p.shot('servers-connected');
       await p.tap('Sessions');

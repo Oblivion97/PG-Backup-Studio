@@ -1,7 +1,6 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:pgbs_mobile/core/ask.dart';
 import 'package:pgbs_mobile/core/draft.dart';
 import 'package:pgbs_mobile/core/store.dart';
 import 'package:pgbs_mobile/core/suggest.dart';
@@ -116,32 +115,5 @@ void main() {
       {'id': 1, 'v': null, 'ok': false},
       {'id': 2, 'v': '', 'ok': null},
     ]);
-  });
-
-  test('ask sends names only and reads every kind of answer', () {
-    final body = jsonEncode(askBody('how many?', describeSchema(cat)));
-    expect(body, contains('orders(id bigint primary key, customer_id bigint references customers'));
-    String answer(Object j, [int status = 200]) => readAnswer(status, jsonEncode(j));
-    expect(
-      answer({
-        'stop_reason': 'end_turn',
-        'content': [
-          {'type': 'thinking', 'thinking': ''},
-          {'type': 'text', 'text': '```sql\nSELECT 1\n```'},
-        ],
-      }),
-      'SELECT 1',
-    );
-    for (final bad in [
-      () => answer({'stop_reason': 'refusal', 'content': []}),
-      () => answer({'stop_reason': 'max_tokens', 'content': []}),
-      () => answer({'stop_reason': 'end_turn', 'content': []}),
-      () => answer({
-        'error': {'message': 'x'},
-      }, 401),
-      () => readAnswer(502, '<html>'),
-    ]) {
-      expect(bad, throwsA(isA<AskError>()));
-    }
   });
 }

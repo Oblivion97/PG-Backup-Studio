@@ -1,5 +1,4 @@
 import 'package:pgbs_mobile/app.dart';
-import 'package:pgbs_mobile/core/ask.dart';
 import 'package:pgbs_mobile/core/store.dart';
 import 'package:pgbs_mobile/main.dart';
 import 'package:pgbs_mobile/ui/kit.dart';
@@ -83,18 +82,6 @@ void main() {
       await p.tap('Close');
 
       await p.tap('Settings');
-      await to('Claude API key');
-      expect(p.sees('Not set'), isTrue);
-      await p.tap('Claude API key');
-      await p.type('Your Claude API key', 'test-key');
-      await p.tap('Save');
-      expect(p.native.secrets[askSecret], 'test-key');
-      await to('Claude API key');
-      expect(p.sees('Saved'), isTrue);
-      await p.tap('Claude API key');
-      await p.tap('Remove the API key');
-      expect(p.native.secrets[askSecret], isNull);
-
       expect(p.native.secrets.keys, contains('server.s1'));
       await to('Forget all saved passwords');
       await p.tap('Forget all saved passwords');
@@ -110,7 +97,7 @@ void main() {
       await p.shot('settings-end');
       await p.tap('Open source licences');
       await p.settle();
-      expect(p.sees('0.2.0'), isTrue);
+      expect(p.sees('0.2.1'), isTrue);
     });
   });
 

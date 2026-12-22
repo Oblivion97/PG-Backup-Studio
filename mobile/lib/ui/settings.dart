@@ -4,13 +4,12 @@ library;
 import 'package:flutter/material.dart';
 
 import '../app.dart';
-import '../core/ask.dart';
 import '../core/store.dart';
 import '../pg/catalog.dart';
 import 'kit.dart';
 
 /// The same as in pubspec.yaml; a test compares them.
-const appVersion = '0.2.0';
+const appVersion = '0.2.1';
 
 const rowLimits = [100, 500, 1000, 5000, 10000], timeLimits = [30, 60, 300, 900, 0];
 
@@ -89,19 +88,6 @@ class SettingsPage extends StatefulWidget {
 class _SettingsPageState extends State<SettingsPage> {
   AppState get app => widget.app;
   Store get s => app.store;
-  bool? hasKey;
-
-  @override
-  void initState() {
-    super.initState();
-    _readKey();
-  }
-
-  Future<void> _readKey() async {
-    final k = await s.native.readSecret(askSecret);
-    if (mounted) setState(() => hasKey = k != null);
-  }
-
   void _set(VoidCallback change) {
     change();
     s.save();
@@ -174,41 +160,6 @@ class _SettingsPageState extends State<SettingsPage> {
     }
   }
 
-  void _apiKey() {
-    if (hasKey ?? false) {
-      return _confirm('Claude API key', 'Without the key, Ask in plain words asks for it again.', 'Remove the API key', () async {
-        await s.native.writeSecret(askSecret, null);
-        await _readKey();
-      }, 'API key removed');
-    }
-    final key = TextEditingController();
-    String? error;
-    openSheet<void>(
-      context,
-      'Claude API key',
-      (_, _) => [
-        Field('Your Claude API key', controller: key, secret: true, hint: 'sk-ant-…', autofocus: true),
-        const SizedBox(height: 10),
-        Text('For Ask in plain words. The key is kept in the phone’s secure storage. Your Claude Console account pays for each question.', style: dim14),
-      ],
-      foot: (context, set) => [
-        ErrorLine(error),
-        Btn.main('Save', () async {
-          final k = key.text.trim();
-          if (k.isEmpty) return set(() => error = 'Enter an API key first.');
-          try {
-            await s.native.writeSecret(askSecret, k);
-          } catch (e) {
-            return set(() => error = 'Saving did not work: $e');
-          }
-          await _readKey();
-          if (context.mounted) Navigator.pop(context);
-          app.say('API key saved');
-        }),
-      ],
-    );
-  }
-
   @override
   Widget build(BuildContext context) => ListView(
     padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
@@ -249,11 +200,6 @@ class _SettingsPageState extends State<SettingsPage> {
         _SwitchRow('App lock', s.appLock, _appLock, about: 'Asks for your fingerprint or PIN at start and after a minute away.'),
         _SwitchRow('Hide the screen', s.hideScreen, _hideScreen, about: 'Blocks screenshots and hides the app in the list of recent apps.'),
       ],
-      SettingRow('Claude API key', switch (hasKey) {
-        null => '',
-        true => 'Saved',
-        false => 'Not set',
-      }, _apiKey),
       SettingRow(
         'Forget all saved passwords',
         '',

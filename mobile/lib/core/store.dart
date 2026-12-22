@@ -1,4 +1,4 @@
-/// What the app remembers on the phone. Passwords and the AI key go to the phone's secure storage, never here.
+/// What the app remembers on the phone. Passwords go to the phone's secure storage, never here.
 library;
 
 import 'dart:convert';
@@ -158,6 +158,8 @@ class Store {
         await file.rename('${file.path}.damaged');
       }
     }
+    // Versions up to 0.2.0 could keep an API key for a feature that is gone.
+    await native.writeSecret('ask.key', null).catchError((_) {});
     return s;
   }
 

@@ -68,6 +68,7 @@ void main() {
     await file.writeAsString(jsonEncode({'servers': [], 'saved': [], 'history': [], 'rowLimit': 100, 'timeoutS': 60, 'ideas': false, 'lastServer': null}));
     final native = _Dir(dir.path);
     final a = await Store.open(native);
+    expect(native.secrets, {'ask.key': null}, reason: 'a key kept by an older version is removed');
     expect((a.rowLimit, a.timeoutS, a.ideas, a.look, a.pageSize, a.appLock), (100, 60, false, Look.dark, 100, false));
     a
       ..look = Look.light
