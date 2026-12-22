@@ -1,7 +1,7 @@
 name: pgbs_mobile
-description: "PG Backup Studio for phones: a PostgreSQL query console and table editor."
+description: "PG Studio Mobile: a PostgreSQL query console and table editor."
 publish_to: 'none'
-version: 0.3.0+4
+version: 0.4.0+5
 
 environment:
   sdk: ^3.13.3

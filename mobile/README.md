@@ -1,4 +1,6 @@
-# PG Backup Studio for phones
+# PG Studio Mobile
+
+The phone app of PG Backup Studio.
 
 A PostgreSQL query console and table editor that runs on the phone itself. The phone connects
 straight to the database; no computer is involved.

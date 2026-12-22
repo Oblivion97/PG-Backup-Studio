@@ -97,7 +97,7 @@ void main() {
       await p.shot('settings-end');
       await p.tap('Open source licences');
       await p.settle();
-      expect(p.sees('0.3.0'), isTrue);
+      expect(p.sees('0.4.0'), isTrue);
     });
   });
 
@@ -150,9 +150,14 @@ void main() {
       s.reopen = true;
       await p.app.disconnect();
       await t.pumpWidget(const SizedBox());
-      n.owner = false;
+      n.owner = true;
+      StudioApp.splashFor = const Duration(milliseconds: 500);
       final again = AppState(s);
       await t.pumpWidget(RepaintBoundary(key: const Key('phone'), child: StudioApp(again)));
+      await t.pump(const Duration(milliseconds: 100));
+      expect(p.sees('is locked'), isTrue, reason: 'nothing is asked or opened during the splash screen');
+      expect(again.connecting, isFalse);
+      n.owner = false;
       await p.settle();
       expect(p.sees('is locked'), isTrue);
       expect(again.server, isNull);

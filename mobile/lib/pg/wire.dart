@@ -147,7 +147,7 @@ class PgConnection {
       onDone: _drop,
     );
     final out = _Out()..int32(196608);
-    for (final p in {'user': config.user, 'database': config.database, 'client_encoding': 'UTF8', 'application_name': 'PG Backup Studio', 'standard_conforming_strings': 'on'}.entries) {
+    for (final p in {'user': config.user, 'database': config.database, 'client_encoding': 'UTF8', 'application_name': 'PG Studio Mobile', 'standard_conforming_strings': 'on'}.entries) {
       out
         ..text(p.key)
         ..text(p.value);

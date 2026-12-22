@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -8,6 +10,7 @@ import 'ui/kit.dart';
 import 'ui/lists.dart';
 import 'ui/query.dart';
 import 'ui/settings.dart';
+import 'ui/splash.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -27,6 +30,10 @@ class StudioApp extends StatefulWidget {
   @visibleForTesting
   static Duration lockAfter = const Duration(minutes: 1);
 
+  /// How long the splash screen stays; a tap ends it sooner.
+  @visibleForTesting
+  static Duration splashFor = const Duration(milliseconds: 1600);
+
   @override
   State<StudioApp> createState() => _StudioAppState();
 }
@@ -37,6 +44,8 @@ class _StudioAppState extends State<StudioApp> with WidgetsBindingObserver {
   late bool locked = store.appLock && store.native.canProtect;
   String? lockError;
   DateTime? _left;
+  late bool splash = StudioApp.splashFor > Duration.zero;
+  Timer? _splashTimer;
 
   @override
   void initState() {
@@ -45,11 +54,23 @@ class _StudioAppState extends State<StudioApp> with WidgetsBindingObserver {
     // Before the Navigator, so that Back cannot reach the screens under the lock.
     WidgetsBinding.instance.addObserver(this);
     app.addListener(_look);
-    WidgetsBinding.instance.addPostFrameCallback((_) => locked ? _unlock() : _reopen());
+    WidgetsBinding.instance.addPostFrameCallback((_) => splash ? _splashTimer = Timer(StudioApp.splashFor, _start) : _start());
   }
+
+  /// Ends the splash screen. The fingerprint question and the last server wait for it.
+  void _start() {
+    _splashTimer?.cancel();
+    if (_started) return;
+    _started = true;
+    if (splash) setState(() => splash = false);
+    locked ? _unlock() : _reopen();
+  }
+
+  bool _started = false;
 
   @override
   void dispose() {
+    _splashTimer?.cancel();
     app.removeListener(_look);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
@@ -102,7 +123,7 @@ class _StudioAppState extends State<StudioApp> with WidgetsBindingObserver {
     var ok = false;
     try {
       // Removing the screen lock takes the PIN, so whoever did it may open the app.
-      ok = !await store.native.hasScreenLock() || await store.native.confirmOwner('Unlock PG Backup Studio');
+      ok = !await store.native.hasScreenLock() || await store.native.confirmOwner('Unlock $appName');
     } catch (e) {
       error = 'The phone could not check it: $e';
     } finally {
@@ -128,7 +149,7 @@ class _StudioAppState extends State<StudioApp> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) => MaterialApp(
-    title: 'PG Backup Studio',
+    title: appName,
     debugShowCheckedModeBanner: false,
     navigatorKey: app.navigator,
     theme: theme(),
@@ -139,10 +160,11 @@ class _StudioAppState extends State<StudioApp> with WidgetsBindingObserver {
         fit: StackFit.expand,
         children: [
           ExcludeFocus(
-            excluding: locked,
-            child: ExcludeSemantics(excluding: locked, child: child!),
+            excluding: locked || splash,
+            child: ExcludeSemantics(excluding: locked || splash, child: child!),
           ),
           if (locked) LockScreen(lockError, _unlock),
+          AnimatedSwitcher(duration: const Duration(milliseconds: 250), child: splash ? SplashScreen(_start) : const SizedBox.shrink()),
         ],
       ),
     ),
@@ -166,7 +188,7 @@ class LockScreen extends StatelessWidget {
               Icon(Icons.lock_outline, size: 40, color: C.dim),
               const SizedBox(height: 14),
               const Text(
-                'PG Backup Studio is locked',
+                '$appName is locked',
                 textAlign: TextAlign.center,
                 style: TextStyle(fontSize: 19, fontWeight: FontWeight.w600),
               ),
@@ -210,7 +232,7 @@ class Home extends StatelessWidget {
                 bottom: false,
                 child: Padding(
                   padding: EdgeInsets.fromLTRB(16, 20, 16, 18),
-                  child: Text('PG Backup Studio', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
+                  child: Text(appName, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
                 ),
               ),
             )

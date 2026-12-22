@@ -7,9 +7,10 @@ import '../app.dart';
 import '../core/store.dart';
 import '../pg/catalog.dart';
 import 'kit.dart';
+import 'splash.dart';
 
 /// The same as in pubspec.yaml; a test compares them.
-const appVersion = '0.3.0';
+const appVersion = '0.4.0';
 
 const rowLimits = [100, 500, 1000, 5000, 10000], timeLimits = [30, 60, 300, 900, 0];
 
@@ -217,10 +218,10 @@ class _SettingsPageState extends State<SettingsPage> {
       ),
 
       const Heading('About'),
-      SettingRow('Open source licences', '', () => showLicensePage(context: context, applicationName: 'PG Backup Studio', applicationVersion: appVersion)),
+      SettingRow('Open source licences', '', () => showLicensePage(context: context, applicationName: appName, applicationVersion: appVersion)),
       Padding(
         padding: const EdgeInsets.only(top: 14),
-        child: Text('PG Backup Studio $appVersion', style: dim14),
+        child: Text('$appName $appVersion', style: dim14),
       ),
     ],
   );

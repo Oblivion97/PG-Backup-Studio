@@ -152,7 +152,17 @@ class Phone {
 }
 
 /// Starts the app on a phone of [size] with one server saved, and connects.
-Future<void> onPhone(WidgetTester t, String db, Env kind, Future<void> Function(Phone) body, {Size size = const Size(390, 844), double text = 1, bool savePassword = true}) async {
+Future<void> onPhone(
+  WidgetTester t,
+  String db,
+  Env kind,
+  Future<void> Function(Phone) body, {
+  Size size = const Size(390, 844),
+  double text = 1,
+  bool savePassword = true,
+  Duration splash = Duration.zero,
+}) async {
+  StudioApp.splashFor = splash;
   t.view.devicePixelRatio = 1;
   t.view.physicalSize = size;
   t.view.padding = const FakeViewPadding(top: 36, bottom: 16);
@@ -182,7 +192,7 @@ Future<void> onPhone(WidgetTester t, String db, Env kind, Future<void> Function(
   await t.pumpWidget(RepaintBoundary(key: const Key('phone'), child: StudioApp(app)));
   final p = Phone(t, app, native);
   try {
-    await p.settle();
+    if (splash == Duration.zero) await p.settle();
     await body(p);
   } finally {
     app.disconnect();
