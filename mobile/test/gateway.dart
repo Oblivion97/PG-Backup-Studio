@@ -53,7 +53,9 @@ class Gateway {
         final good = f['reqid'] == '77' && (f['code'] == '123456' || f['ftmpush'] == '1' && !f.containsKey('magic') || f['credential'] == '123456');
         good ? ok() : r.write('ret=0,redir=/remote/login?&err=sslvpn_login_permission_denied');
       } else if (f['username'] != 'rahim' || f['credential'] != 'p&ss wörd+1') {
+        // Like FortiOS 7.4, whose login page offers single sign-on next to the password.
         r.statusCode = 405;
+        r.write('<title>Please Login</title><a href="/remote/saml/start">Single Sign-On</a>');
       } else if (second == 'none') {
         ok();
       } else if (second == 'html') {

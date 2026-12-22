@@ -7,11 +7,23 @@ void main() {
   test('addresses of a gateway', () {
     expect(parseGateway('vpn.example.com'), (host: 'vpn.example.com', port: null, realm: ''));
     expect(parseGateway(' vpn.example.com:10443 '), (host: 'vpn.example.com', port: 10443, realm: ''));
+    expect(parseGateway('vpn.example.com:443')!.port, 443);
+    expect(parseGateway('https://vpn.example.com:443/staff')!.port, 443);
+    expect(parseGateway('https://vpn.example.com/staff')!.port, isNull);
     expect(parseGateway('https://vpn.example.com:8443/staff'), (host: 'vpn.example.com', port: 8443, realm: 'staff'));
     expect(parseGateway('https://vpn.example.com/remote/login?realm=staff')!.realm, 'staff');
     for (final bad in ['', 'a b', 'http://vpn.example.com', 'https://u:p@vpn.example.com']) {
       expect(parseGateway(bad), isNull, reason: bad);
     }
+  });
+
+  test('several gateways', () {
+    expect(parseGateways('a.example:50443;b.example:443, c.example'), (host: 'a.example', port: 50443, realm: '', more: 'b.example:443;c.example'));
+    expect(parseGateways('a.example;b c'), isNull);
+    final p = VpnProfile(id: 'v', name: 'n', kind: VpnKind.fortinet, host: 'a.example', port: 50443, more: 'b.example:443;c.example', user: 'u', pin: 'x');
+    expect([for (final g in VpnProfile.fromJson(p.toJson().cast())!.gateways) '${g.host}:${g.port}/${g.user}/${g.pin}'], ['a.example:50443/u/x', 'b.example:443/u/x', 'c.example:50443/u/x']);
+    // Saved by version 0.5.0.
+    expect(VpnProfile.fromJson(p.toJson().cast<String, dynamic>()..remove('more'))!.gateways.length, 1);
   });
 
   test('networks', () {

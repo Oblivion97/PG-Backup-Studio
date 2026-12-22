@@ -2,6 +2,7 @@
 library;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../app.dart';
 import '../core/store.dart';
@@ -40,6 +41,16 @@ class NetworkPage extends StatelessWidget {
                     Btn.soft('Add VPN', () => openVpn(context, app, null)),
                     const SizedBox(height: 14),
                     ErrorLine(v.error),
+                    if (v.error != null && v.details != null) ...[
+                      SelectableText('The gateway said: ${v.details}', style: dim14),
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: LinkBtn('Copy the details', () {
+                          Clipboard.setData(ClipboardData(text: '${v.error}\n${v.details}'));
+                          app.say('Copied. It holds no password.');
+                        }),
+                      ),
+                    ],
                     if (on && v.note != null)
                       Padding(
                         padding: const EdgeInsets.only(bottom: 10),
@@ -119,29 +130,42 @@ class _VpnCard extends StatelessWidget {
     // Android's question looks like leaving the app; it must not set off the app lock.
     app.asking = true;
     try {
-      await app.vpn.connect(p, VpnQuestions(password: ({required wrong}) => _askPassword(context, app, p, wrong), code: (c) => _askCode(context, c), trust: (e) => _askTrust(context, p, e)));
+      await app.vpn.connect(p, VpnQuestions(login: ({required wrong}) => _askLogin(context, app, p, wrong), code: (c) => _askCode(context, c), trust: (g, e) => _askTrust(context, g, e)));
     } finally {
       app.asking = false;
     }
   }
 }
 
-Future<String?> _askPassword(BuildContext context, AppState app, VpnProfile p, bool wrong) async {
+Future<({String user, String password})?> _askLogin(BuildContext context, AppState app, VpnProfile p, bool wrong) async {
   if (!context.mounted) return null;
-  var text = '', keep = true;
+  var user = p.user, text = '', keep = p.user.isNotEmpty;
+  String? error;
   final ok = await openSheet<bool>(
     context,
-    'Password for ${p.name}',
+    'Sign in to ${p.name}',
     (context, set) => [
-      if (wrong) const ErrorLine('The VPN did not accept the user name or password.'),
-      Field('Password of ${p.user}', secret: true, autofocus: true, onChanged: (v) => text = v),
-      Tick('Remember the password on this phone', keep, (v) => set(() => keep = v)),
+      if (wrong) ...[
+        const ErrorLine('The VPN did not accept the user name or password.'),
+        if (app.vpn.details != null) Text('The gateway said: ${app.vpn.details}', style: dim14),
+        const SizedBox(height: 8),
+        Text('Capital letters count, also in the user name. Many VPNs block you for a minute after two wrong tries.', style: dim14),
+        const SizedBox(height: 12),
+      ],
+      Field('Username', initial: user, autofocus: user.isEmpty, onChanged: (v) => user = v.trim()),
+      const SizedBox(height: 14),
+      Field('Password', secret: true, autofocus: user.isNotEmpty, onChanged: (v) => text = v),
+      Tick('Save the login on this phone', keep, (v) => set(() => keep = v)),
     ],
-    foot: (context, _) => [Btn.main('Connect', () => text.isEmpty ? null : Navigator.pop(context, true))],
+    foot: (context, set) => [ErrorLine(error), Btn.main('Connect', () => user.isEmpty || text.isEmpty ? set(() => error = 'Enter the user name and the password.') : Navigator.pop(context, true))],
   );
   if (ok != true) return null;
   await app.store.native.writeSecret(p.secret, keep ? text : null);
-  return text;
+  if (keep && user != p.user) {
+    final now = app.store.vpns.firstWhere((x) => x.id == p.id, orElse: () => p);
+    await app.store.putVpn(VpnProfile(id: p.id, name: p.name, kind: p.kind, host: p.host, port: p.port, more: p.more, user: user, realm: p.realm, pin: now.pin));
+  }
+  return (user: user, password: text);
 }
 
 Future<String?> _askCode(BuildContext context, Challenge c) async {
@@ -179,8 +203,8 @@ Future<bool> _askTrust(BuildContext context, VpnProfile p, UnknownCertificate e)
         e.changed ? 'The certificate has changed' : 'Unknown certificate',
         (_, _) => [
           Text(
-            '${e.changed ? '${p.host} no longer shows the certificate you accepted before.' : 'No known authority confirms that this is really ${p.host}.'} '
-            'Someone in between could read your password. Go on only if your network team confirms this fingerprint.',
+            '${e.changed ? '${p.host} no longer shows the certificate you accepted before.' : 'The phone cannot confirm that this is really ${p.host}.${ip4(p.host) == null ? '' : ' That is usual when a VPN is used by its number instead of a name.'}'} '
+            'Someone in between could read your password. Go on only if “Issued to” is your company and your network team confirms the fingerprint.',
             style: TextStyle(color: C.dim),
           ),
           line('SHA-256 fingerprint', e.fingerprint, code: true),
@@ -198,9 +222,16 @@ Future<bool> _askTrust(BuildContext context, VpnProfile p, UnknownCertificate e)
 }
 
 void openVpn(BuildContext context, AppState app, VpnProfile? old) {
-  final name = TextEditingController(text: old?.name), host = TextEditingController(text: old?.host), port = TextEditingController(text: '${old?.port ?? 443}');
+  final name = TextEditingController(text: old?.name);
+  final hosts = [
+    TextEditingController(text: old?.host),
+    for (final g in (old?.more ?? '').split(';'))
+      if (g.isNotEmpty) TextEditingController(text: g),
+  ];
+  final seen = <TextEditingController, int>{for (final c in hosts) c: c.text.length};
+  final port = TextEditingController(text: '${old?.port ?? 443}');
   final user = TextEditingController(text: old?.user), realm = TextEditingController(text: old?.realm), pw = TextEditingController(), conf = TextEditingController();
-  var kind = old?.kind ?? VpnKind.fortinet, keep = true, removing = false;
+  var kind = old?.kind ?? VpnKind.fortinet, keep = old == null || old.user.isNotEmpty, removing = false;
   String? error;
 
   openSheet<void>(
@@ -229,34 +260,60 @@ void openVpn(BuildContext context, AppState app, VpnProfile? old) {
       Field('Name', controller: name, hint: 'For example Office', code: false),
       const SizedBox(height: 14),
       if (kind == VpnKind.fortinet) ...[
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              flex: 3,
-              child: Field(
-                'Address',
-                controller: host,
-                hint: 'vpn.example.com',
-                onChanged: (v) {
-                  // A pasted address may carry the port and the realm.
-                  final g = parseGateway(v);
-                  if (g == null || (!v.contains('://') && g.port == null)) return;
-                  if (g.port != null) port.text = '${g.port}';
-                  if (g.realm.isNotEmpty) realm.text = g.realm;
-                },
+        for (final (i, c) in hosts.indexed) ...[
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Expanded(
+                child: Field(
+                  i == 0 ? 'Server' : 'Server ${i + 1}',
+                  key: ObjectKey(c),
+                  controller: c,
+                  hint: 'vpn.example.com',
+                  onChanged: (v) {
+                    // A pasted address may carry the port, the realm and further servers. Typing is left alone.
+                    final pasted = v.length - (seen[c] ?? 0) > 1;
+                    seen[c] = v.length;
+                    if (!pasted) return;
+                    final g = parseGateways(v);
+                    if (g == null || (i > 0 && g.more.isEmpty)) return;
+                    if (g.more.isEmpty && !v.contains('://')) return;
+                    set(() {
+                      if (i == 0 && g.port != null) port.text = '${g.port}';
+                      if (g.realm.isNotEmpty) realm.text = g.realm;
+                      if (g.more.isEmpty) return;
+                      c.text = i == 0 || g.port == null ? g.host : '${g.host}:${g.port}';
+                      hosts.insertAll(i + 1, [for (final x in g.more.split(';')) TextEditingController(text: x)]);
+                    });
+                  },
+                ),
               ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(child: Field('Port', controller: port, number: true)),
-          ],
-        ),
+              if (hosts.length > 1)
+                IconButton(
+                  tooltip: 'Remove server ${i + 1}',
+                  onPressed: () => set(() => hosts.removeAt(i)),
+                  icon: Icon(Icons.close, size: 20, color: C.dim),
+                ),
+            ],
+          ),
+          const SizedBox(height: 10),
+        ],
+        Align(alignment: Alignment.centerLeft, child: LinkBtn('Add server', () => set(() => hosts.add(TextEditingController())))),
+        if (hosts.length > 1) Text('Tried from the top; the first one that answers is used.', style: dim14),
+        const SizedBox(height: 10),
+        Field('Port', controller: port, number: true),
+        const Heading('Login'),
+        Wrap(spacing: 6, runSpacing: 6, children: [Choice('Save login', keep, () => set(() => keep = true)), Choice('Ask when I connect', !keep, () => set(() => keep = false))]),
         const SizedBox(height: 14),
-        Field('User', controller: user),
-        const SizedBox(height: 14),
-        Field('Password', controller: pw, secret: true, hint: old == null ? 'Asked when you connect' : 'Unchanged'),
-        Tick('Remember the password on this phone', keep, (v) => set(() => keep = v)),
-        Field('Realm (optional)', controller: realm),
+        if (keep) ...[
+          Field('Username', controller: user),
+          const SizedBox(height: 14),
+          Field('Password', controller: pw, secret: true, hint: old == null ? 'Asked when you connect' : 'Unchanged'),
+          const SizedBox(height: 14),
+        ],
+        Field('Realm (optional)', controller: realm, hint: 'Only if your VPN address ends with one'),
+        const SizedBox(height: 10),
+        Text('Single sign-on and client certificates are not supported yet.', style: dim14),
       ] else ...[
         Field('Configuration', controller: conf, lines: 8, hint: old == null ? '[Interface]\nPrivateKey = …\nAddress = …\n\n[Peer]\n…' : 'Unchanged'),
         const SizedBox(height: 6),
@@ -280,25 +337,34 @@ void openVpn(BuildContext context, AppState app, VpnProfile? old) {
         String? secret;
         final id = old?.id ?? newId();
         if (kind == VpnKind.fortinet) {
-          final g = parseGateway(host.text), n = int.tryParse(port.text.trim());
-          final bad = g == null
-              ? 'Enter the VPN address, such as vpn.example.com.'
+          final all = [
+            for (final c in hosts)
+              for (final t in c.text.split(RegExp(r'[;,\n]')))
+                if (t.trim().isNotEmpty) parseGateway(t),
+          ];
+          final n = int.tryParse(port.text.trim());
+          final bad = all.isEmpty || all.contains(null)
+              ? 'Enter each server as an address, such as vpn.example.com.'
               : n == null || n < 1 || n > 65535
               ? 'The port is a number from 1 to 65535.'
-              : user.text.trim().isEmpty
-              ? 'Enter the user name.'
+              : keep && user.text.trim().isEmpty
+              ? 'Enter the username, or choose “Ask when I connect”.'
               : null;
           if (bad != null) return set(() => error = bad);
+          final g = all.first!, first = g.port ?? n!;
+          // A port typed with one of the other servers counts for that server only.
+          final more = [for (final x in all.skip(1)) '${x!.host}:${x.port ?? n!}'].join(';');
           p = VpnProfile(
             id: id,
-            name: name.text.trim().isEmpty ? g!.host : name.text.trim(),
+            name: name.text.trim().isEmpty ? g.host : name.text.trim(),
             kind: kind,
-            host: g!.host,
-            port: n!,
-            user: user.text.trim(),
-            realm: realm.text.trim(),
-            // The accepted certificate belongs to the address.
-            pin: old?.host == g.host && old?.port == n ? old?.pin : null,
+            host: g.host,
+            port: first,
+            more: more,
+            user: keep ? user.text.trim() : '',
+            realm: realm.text.trim().isEmpty ? g.realm : realm.text.trim(),
+            // The accepted certificates belong to the servers.
+            pin: old != null && old.host == g.host && old.port == first && old.more == more ? old.pin : null,
           );
           secret = pw.text.isEmpty ? null : pw.text;
         } else {
