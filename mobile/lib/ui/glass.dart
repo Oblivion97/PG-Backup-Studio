@@ -384,7 +384,7 @@ Color skyAt(Offset at, Size size) {
   return c;
 }
 
-/// Soft colour for the glass to bend. It lies deeper than the glass: it shifts a little against the light.
+/// Soft colour for the glass to bend. It keeps still: only the light on the glass moves.
 class Aurora extends StatelessWidget {
   const Aurora({super.key, required this.child});
   final Widget child;
@@ -395,16 +395,7 @@ class Aurora extends StatelessWidget {
       : Stack(
           fit: StackFit.expand,
           children: [
-            ClipRect(
-              child: ValueListenableBuilder(
-                valueListenable: GlassLight.now,
-                builder: (_, at, sky) => Transform.translate(
-                  offset: (GlassLight.home - at) * 18,
-                  child: Transform.scale(scale: 1.09, child: sky),
-                ),
-                child: RepaintBoundary(child: CustomPaint(painter: _Sky(C.bg, Glass.colours, Glass.aurora))),
-              ),
-            ),
+            RepaintBoundary(child: CustomPaint(painter: _Sky(C.bg, Glass.colours, Glass.aurora))),
             child,
           ],
         );

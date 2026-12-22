@@ -170,4 +170,27 @@ void main() {
     expect(t.getCenter(find.text('Part 1')).dx, closeTo(still, 1));
     expect(t.takeException(), isNull);
   });
+
+  testWidgets('the background keeps still when the light moves', (t) async {
+    final box = GlobalKey();
+    await t.pumpWidget(
+      MaterialApp(
+        home: RepaintBoundary(
+          key: box,
+          child: const Aurora(child: SizedBox.expand()),
+        ),
+      ),
+    );
+    Future<List<int>> look() async => (await t.runAsync(() async {
+      final i = await (box.currentContext!.findRenderObject()! as RenderRepaintBoundary).toImage();
+      final d = await i.toByteData(format: ui.ImageByteFormat.rawRgba);
+      i.dispose();
+      return d!.buffer.asUint8List().toList();
+    }))!;
+    final before = await look();
+    GlassLight.now.value = const Offset(1, .8);
+    await t.pump();
+    expect(await look(), before);
+    GlassLight.now.value = GlassLight.home;
+  });
 }
