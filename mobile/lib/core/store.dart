@@ -167,7 +167,7 @@ class Store {
   final List<SavedQuery> saved = [];
   final List<HistoryItem> history = [];
   int rowLimit = 1000, timeoutS = 30, pageSize = 100, editMinutes = 10, textSize = 14, vpnIdle = 30;
-  bool ideas = true, keepHistory = true, compact = false, reopen = false, appLock = false, hideScreen = false, vpnAtStart = true, vpnWholePhone = false;
+  bool glass = true, ideas = true, keepHistory = true, compact = false, reopen = false, appLock = false, hideScreen = false, vpnAtStart = true, vpnWholePhone = false;
   Look look = Look.dark;
   String? lastServer;
   Future<void> _writing = Future.value();
@@ -202,6 +202,7 @@ class Store {
     textSize = j['textSize'] as int? ?? textSize;
     ideas = j['ideas'] as bool? ?? ideas;
     keepHistory = j['keepHistory'] as bool? ?? keepHistory;
+    glass = j['glass'] as bool? ?? glass;
     compact = j['compact'] as bool? ?? compact;
     reopen = j['reopen'] as bool? ?? reopen;
     appLock = j['appLock'] as bool? ?? appLock;
@@ -231,6 +232,7 @@ class Store {
       'textSize': textSize,
       'ideas': ideas,
       'keepHistory': keepHistory,
+      'glass': glass,
       'compact': compact,
       'reopen': reopen,
       'appLock': appLock,

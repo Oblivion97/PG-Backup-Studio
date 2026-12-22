@@ -5,6 +5,7 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pgbs_mobile/core/store.dart';
+import 'package:pgbs_mobile/ui/glass.dart';
 import 'package:pgbs_mobile/ui/kit.dart';
 import 'package:pgbs_mobile/ui/settings.dart';
 
@@ -59,6 +60,40 @@ void main() {
       ];
       expect(bad, isEmpty);
       expect(contrast(p.field, p.bg), greaterThan(3), reason: 'the edge of a field');
+    });
+  }
+
+  for (final (name, p) in [('dark', Palette.dark), ('light', Palette.light)]) {
+    test('text can be read on the glass look: $name', () {
+      C.now = p;
+      addTearDown(() => C.now = Palette.dark);
+      const size = Size(390, 844);
+      final low = <String, double>{};
+      void check(String what, Color text, Color back) {
+        final c = contrast(text, back);
+        if (c < (low[what] ?? 4.5)) low[what] = c;
+      }
+
+      for (var x = 0.0; x <= size.width; x += 30) {
+        for (var y = 0.0; y <= size.height; y += 30) {
+          final sky = skyAt(Offset(x, y), size), card = Color.alphaBlend(p.panel.withValues(alpha: Glass.card), sky);
+          for (final (n, c) in [('text', p.text), ('dim', p.dim), ('link', p.link), ('error', p.error), ('green', p.green), ('amber', p.amber)]) {
+            check('$n on the sky', c, sky);
+            check('$n on a card', c, card);
+          }
+          for (final e in [p.production, p.staging, p.development]) {
+            check('white on a top bar', Colors.white, Color.alphaBlend(e.withValues(alpha: .92), sky));
+          }
+        }
+      }
+      // Bars and sheets lie over anything, a white or black page at worst.
+      for (final under in [p.bg, p.text]) {
+        final sheet = Color.alphaBlend(p.panel.withValues(alpha: p.isDark ? .86 : .84), Color.alphaBlend(const Color(0x5c08090b), under));
+        check('text on a sheet', p.text, sheet);
+        check('dim on a sheet', p.dim, sheet);
+        check('a note', Colors.white, Color.alphaBlend(p.note.withValues(alpha: .86), under));
+      }
+      expect(low, isEmpty);
     });
   }
 

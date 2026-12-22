@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:pgbs_mobile/app.dart';
 import 'package:pgbs_mobile/core/store.dart';
 import 'package:pgbs_mobile/main.dart';
@@ -95,9 +96,15 @@ void main() {
       await p.tap('Clear history', last: true);
       expect(s.history, isEmpty);
       await p.shot('settings-end');
+      // Flutter registers none in tests.
+      LicenseRegistry.addLicense(() => Stream.value(const LicenseEntryWithLineBreaks(['crypto'], 'Redistribution and use')));
       await p.tap('Open source licences');
       await p.settle();
-      expect(p.sees('0.6.0'), isTrue);
+      expect(p.sees('0.7.0'), isTrue);
+      await p.until(() => find.byType(CardRow).evaluate().isNotEmpty, 'the licences');
+      await p.shot('licences');
+      await p.tap('crypto');
+      expect(p.sees('Redistribution'), isTrue);
     });
   });
 

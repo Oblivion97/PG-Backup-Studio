@@ -6,6 +6,7 @@ import android.net.VpnService
 import android.view.WindowManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 
 /** The few things the Dart side cannot do itself; see `Native` in lib/core/store.dart. */
@@ -13,6 +14,7 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val secrets = Secrets(applicationContext)
+        EventChannel(flutterEngine.dartExecutor.binaryMessenger, "pgbs/tilt").setStreamHandler(tilt)
         val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "pgbs/native")
         Vpn.onDown = { why -> channel.invokeMethod("vpnDown", why) }
         channel.setMethodCallHandler { call, result ->
@@ -77,6 +79,18 @@ class MainActivity : FlutterActivity() {
         check(asked == null) { "The phone is already asking." }
         startActivityForResult(ask, ALLOW_VPN)
         asked = result
+    }
+
+    private val tilt by lazy { Tilt(this) }
+
+    override fun onResume() {
+        super.onResume()
+        tilt.watch(true)
+    }
+
+    override fun onPause() {
+        tilt.watch(false)
+        super.onPause()
     }
 
     override fun onStart() {

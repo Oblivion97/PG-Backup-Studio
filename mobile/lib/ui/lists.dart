@@ -9,6 +9,8 @@ import '../core/suggest.dart';
 import '../pg/catalog.dart';
 import '../pg/sql.dart';
 import '../pg/wire.dart';
+import 'glass.dart';
+import 'icons.dart';
 import 'kit.dart';
 import 'query.dart';
 import 'table.dart';
@@ -31,7 +33,7 @@ class _TablesPageState extends State<TablesPage> {
     return RefreshIndicator(
       onRefresh: app.reload,
       child: ListView.builder(
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 20),
+        padding: EdgeInsets.fromLTRB(12, 10, 12, 12 + MediaQuery.paddingOf(context).bottom),
         itemCount: list.length + 2,
         itemBuilder: (context, i) {
           if (i == 0) {
@@ -40,8 +42,8 @@ class _TablesPageState extends State<TablesPage> {
               children: [
                 Field('Find a table', onChanged: (v) => setState(() => find = v)),
                 const SizedBox(height: 8),
-                Btn.soft('New table', () => openNewTable(context, app)),
-                const SizedBox(height: 6),
+                Btn.soft('New table', () => openNewTable(context, app), icon: Ic.add),
+                const SizedBox(height: 12),
               ],
             );
           }
@@ -68,83 +70,95 @@ class _TablesPageState extends State<TablesPage> {
 
   Widget _tile(AppState app, TableInfo t) {
     final on = open == t.oid;
-    return Container(
-      decoration: BoxDecoration(
-        border: Border(bottom: BorderSide(color: C.line)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Semantics(
-            expanded: on,
-            child: InkWell(
-              onTap: () => setState(() => open = on ? null : t.oid),
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(minHeight: 54),
-                child: Row(
-                  children: [
-                    Icon(on ? Icons.expand_more : Icons.chevron_right, size: 20, color: C.dim),
-                    const SizedBox(width: 6),
-                    Icon(t.isTable ? Icons.table_chart_outlined : Icons.visibility_outlined, size: 18, color: C.link),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(t.label, maxLines: 2, overflow: TextOverflow.ellipsis, style: mono.copyWith(fontSize: 15)),
-                    ),
-                    const SizedBox(width: 8),
-                    Text(t.rowsLabel, style: dim14),
-                  ],
-                ),
-              ),
-            ),
-          ),
-          if (on) ...[
-            for (final c in t.columns)
-              Padding(
-                padding: const EdgeInsets.only(left: 26),
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(minHeight: 32),
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Frost(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Semantics(
+              expanded: on,
+              child: InkWell(
+                onTap: () => setState(() => open = on ? null : t.oid),
+                child: Container(
+                  constraints: const BoxConstraints(minHeight: 54),
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
                   child: Row(
                     children: [
-                      Letter(
-                        c.pk
-                            ? 'primary'
-                            : c.ref != null
-                            ? 'link'
-                            : 'column',
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(child: Text(c.name, style: mono)),
-                      const SizedBox(width: 8),
+                      IconTile(t.isTable ? Ic.tables : Ic.view, color: t.isTable ? C.link : C.number),
                       Expanded(
-                        child: Text(
-                          '${c.type}${c.pk
-                              ? ', key'
-                              : c.ref != null
-                              ? ', to ${c.ref}'
-                              : ''}',
-                          textAlign: TextAlign.right,
-                          style: dim14,
-                        ),
+                        child: Text(t.label, maxLines: 2, overflow: TextOverflow.ellipsis, style: mono.copyWith(fontSize: 15)),
                       ),
+                      const SizedBox(width: 8),
+                      Text(t.rowsLabel, style: dim14),
+                      const SizedBox(width: 6),
+                      AppIcon(Ic.chevron, on: on, size: 20),
                     ],
                   ),
                 ),
               ),
-            const SizedBox(height: 10),
-            Btn(t.isTable ? 'Edit columns and indexes' : 'Columns', () => openTable(context, app, t, structure: true), height: 46),
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                Expanded(child: Btn.main(t.isTable ? 'View and edit rows' : 'View rows', () => openTable(context, app, t), height: 46, size: 15, padding: 6)),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Btn('Write a query', () => app.openTab(t.label, 'SELECT ${t.columns.map((c) => ident(c.name)).join(',\n       ')}\nFROM ${t.sql}\nLIMIT 100;'), height: 46, padding: 6),
-                ),
-              ],
             ),
-            const SizedBox(height: 14),
+            if (on)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (final c in t.columns)
+                      Padding(
+                        padding: const EdgeInsets.only(left: 6),
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(minHeight: 32),
+                          child: Row(
+                            children: [
+                              Letter(
+                                c.pk
+                                    ? 'primary'
+                                    : c.ref != null
+                                    ? 'link'
+                                    : 'column',
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(child: Text(c.name, style: mono)),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  '${c.type}${c.pk
+                                      ? ', key'
+                                      : c.ref != null
+                                      ? ', to ${c.ref}'
+                                      : ''}',
+                                  textAlign: TextAlign.right,
+                                  style: dim14,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    const SizedBox(height: 10),
+                    Btn(t.isTable ? 'Edit columns and indexes' : 'Columns', () => openTable(context, app, t, structure: true), height: 46, icon: Ic.edit),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(child: Btn.main(t.isTable ? 'View and edit rows' : 'View rows', () => openTable(context, app, t), height: 46, size: 15, padding: 6)),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Btn(
+                            'Write a query',
+                            () => app.openTab(t.label, 'SELECT ${t.columns.map((c) => ident(c.name)).join(',\n       ')}\nFROM ${t.sql}\nLIMIT 100;'),
+                            height: 46,
+                            padding: 6,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                  ],
+                ),
+              ),
           ],
-        ],
+        ),
       ),
     );
   }
@@ -181,7 +195,7 @@ class _SavedPageState extends State<SavedPage> {
     };
     return Column(
       children: [
-        Padding(padding: const EdgeInsets.fromLTRB(16, 14, 16, 4), child: Segments(const ['Saved', 'Snippets', 'History'], lib, (i) => setState(() => lib = i), expand: true)),
+        Padding(padding: const EdgeInsets.fromLTRB(12, 10, 12, 8), child: Segments(const ['Saved', 'Snippets', 'History'], lib, (i) => setState(() => lib = i), expand: true)),
         Expanded(
           child: items.isEmpty
               ? Center(
@@ -195,14 +209,15 @@ class _SavedPageState extends State<SavedPage> {
                   ),
                 )
               : ListView.builder(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
+                  padding: EdgeInsets.fromLTRB(12, 0, 12, 12 + MediaQuery.paddingOf(context).bottom),
                   itemCount: items.length,
                   itemBuilder: (context, i) {
                     final (title, sql, ok, tab) = items[i];
-                    return ListRow(
+                    return CardRow(
                       onTap: () => app.openTab(tab, sql),
                       child: Row(
                         children: [
+                          IconTile(const [Ic.saved, Ic.query, Ic.history][lib], color: ok ? null : C.error),
                           Expanded(
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
@@ -241,7 +256,7 @@ class ServersPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ListView(
-    padding: const EdgeInsets.all(16),
+    padding: EdgeInsets.fromLTRB(12, 10, 12, 12 + MediaQuery.paddingOf(context).bottom),
     children: [
       if (app.connectError != null) ErrorLine(app.connectError),
       if (app.connecting)
@@ -262,29 +277,35 @@ class ServersPage extends StatelessWidget {
           ),
         ),
       for (final s in app.store.servers) _server(context, s),
-      Btn.soft('Add server', () => openServer(context, app, null), height: 52),
+      Btn.soft('Add server', () => openServer(context, app, null), height: 52, icon: Ic.add),
     ],
   );
 
   Widget _server(BuildContext context, Server s) {
     final on = app.server?.id == s.id;
-    Widget link(String label, VoidCallback go) => InkWell(
+    Widget link(Ic icon, String label, VoidCallback go, {bool last = false}) => InkWell(
       onTap: go,
       child: Container(
         constraints: const BoxConstraints(minHeight: 50),
         alignment: Alignment.centerLeft,
         decoration: BoxDecoration(
-          border: Border(bottom: BorderSide(color: C.line2)),
+          border: last ? null : Border(bottom: BorderSide(color: C.line2)),
         ),
-        child: Text(label, style: const TextStyle(fontWeight: FontWeight.w500)),
+        child: Row(
+          children: [
+            IconTile(icon, color: last ? C.error : null),
+            Expanded(
+              child: Text(label, style: const TextStyle(fontWeight: FontWeight.w500)),
+            ),
+            if (!last) const AppIcon(Ic.chevron, size: 18),
+          ],
+        ),
       ),
     );
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
-      child: Material(
-        color: C.panel,
-        borderRadius: BorderRadius.circular(8),
-        clipBehavior: Clip.antiAlias,
+      child: Frost(
+        radius: 22,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -321,7 +342,7 @@ class ServersPage extends StatelessWidget {
                       IconButton(
                         tooltip: 'Change ${s.name}',
                         onPressed: () => openServer(context, app, s),
-                        icon: const Icon(Icons.more_vert, color: Colors.white, size: 20),
+                        icon: const AppIcon(Ic.more, color: Colors.white),
                       ),
                     ],
                   ),
@@ -334,10 +355,10 @@ class ServersPage extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    link('Database: ${app.server!.database}', () => openDatabases(context, app)),
-                    link('Sessions', () => _push(context, 'Sessions', SessionsList(app))),
-                    link('Users and access', () => _push(context, 'Users and access', RolesList(app))),
-                    link('Disconnect', () => app.pending ? app.say('Commit or undo your changes first') : app.disconnect()),
+                    link(Ic.servers, 'Database: ${app.server!.database}', () => openDatabases(context, app)),
+                    link(Ic.pulse, 'Sessions', () => _push(context, 'Sessions', SessionsList(app))),
+                    link(Ic.users, 'Users and access', () => _push(context, 'Users and access', RolesList(app))),
+                    link(Ic.power, 'Disconnect', () => app.pending ? app.say('Commit or undo your changes first') : app.disconnect(), last: true),
                   ],
                 ),
               ),
@@ -354,23 +375,25 @@ class ServersPage extends StatelessWidget {
         builder: (context) => ListenableBuilder(
           listenable: app,
           builder: (context, _) => Scaffold(
-            body: Stack(
-              children: [
-                Column(
-                  children: [
-                    TopBar(
-                      title: title,
-                      line: '${s.name}, ${s.env.label.toLowerCase()}',
-                      env: s.env,
-                      canEdit: app.canEdit,
-                      onLock: app.canEdit ? app.lock : app.unlock,
-                      onBack: () => Navigator.pop(context),
-                    ),
-                    Expanded(child: body),
-                  ],
-                ),
-                NoteBar(app.note),
-              ],
+            body: Aurora(
+              child: Stack(
+                children: [
+                  Column(
+                    children: [
+                      TopBar(
+                        title: title,
+                        line: '${s.name}, ${s.env.label.toLowerCase()}',
+                        env: s.env,
+                        canEdit: app.canEdit,
+                        onLock: app.canEdit ? app.lock : app.unlock,
+                        onBack: () => Navigator.pop(context),
+                      ),
+                      Expanded(child: body),
+                    ],
+                  ),
+                  NoteBar(app.note),
+                ],
+              ),
             ),
           ),
         ),
@@ -391,6 +414,7 @@ void openDatabases(BuildContext context, AppState app) => openSheet<void>(
         },
         child: Row(
           children: [
+            const IconTile(Ic.servers),
             Expanded(child: Text(d, style: mono.copyWith(fontSize: 15))),
             if (d == app.server!.database) Text('Open', style: dim14),
           ],
@@ -610,7 +634,7 @@ class _LoadedState<T> extends State<_Loaded<T>> {
     return RefreshIndicator(
       onRefresh: _go,
       child: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+        padding: EdgeInsets.fromLTRB(12, 6, 12, 20 + MediaQuery.paddingOf(context).bottom),
         children: [
           if (items!.isEmpty)
             Padding(
@@ -641,7 +665,7 @@ class SessionsList extends StatelessWidget {
   @override
   Widget build(BuildContext context) => _Loaded<SessionInfo>(
     () => app.meta(loadSessions),
-    (context, s, reload) => ListRow(
+    (context, s, reload) => CardRow(
       onTap: () => _open(context, s, reload),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -733,13 +757,20 @@ class RolesList extends StatelessWidget {
   @override
   Widget build(BuildContext context) => _Loaded<RoleInfo>(
     () => app.meta(loadRoles),
-    (context, r, _) => ListRow(
+    (context, r, _) => CardRow(
       minHeight: 60,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      child: Row(
         children: [
-          Text(r.name, style: bold),
-          Text(r.detail, style: dim14),
+          const IconTile(Ic.users),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(r.name, style: bold),
+                Text(r.detail, style: dim14),
+              ],
+            ),
+          ),
         ],
       ),
     ),

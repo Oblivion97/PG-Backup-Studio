@@ -6,6 +6,8 @@ import 'package:flutter/services.dart';
 
 import '../core/draft.dart';
 import '../core/value_kind.dart';
+import 'glass.dart';
+import 'icons.dart';
 import 'kit.dart';
 
 class RowForm {
@@ -117,11 +119,7 @@ class RowForm {
                 row(
                   text(
                     onTap: typed ? null : () => _pick(context, kind, v, put),
-                    action: IconButton(
-                      tooltip: clock ? 'Pick a time' : 'Pick a date',
-                      onPressed: () => _pick(context, kind, v, put),
-                      icon: Icon(clock ? Icons.schedule : Icons.calendar_today_outlined, size: 20, color: C.dim),
-                    ),
+                    action: IconButton(tooltip: clock ? 'Pick a time' : 'Pick a date', onPressed: () => _pick(context, kind, v, put), icon: AppIcon(clock ? Ic.clock : Ic.calendar)),
                   ),
                 ),
                 Wrap(children: [LinkBtn(kind.kind == ValueKind.date ? 'Today' : 'Now', () => put(_now(kind))), if (!typed) LinkBtn('Type it', () => change(() => _typed.add(c.id)))]),
@@ -199,7 +197,13 @@ class RowForm {
     final was = partsOf(v), now = DateTime.now();
     var day = '', time = '';
     if (kind.kind != ValueKind.time) {
-      final d = await showDatePicker(context: context, initialDate: was.day ?? DateTime(now.year, now.month, now.day), firstDate: DateTime(1), lastDate: DateTime(9999, 12, 31));
+      final d = await showDatePicker(
+        context: context,
+        initialDate: was.day ?? DateTime(now.year, now.month, now.day),
+        firstDate: DateTime(1),
+        lastDate: DateTime(9999, 12, 31),
+        builder: (_, child) => glassDialog(child!),
+      );
       if (d == null || !context.mounted) return;
       day = dateText(d);
     }
@@ -207,7 +211,7 @@ class RowForm {
       final t = await showTimePicker(
         context: context,
         initialTime: was.hour == null || was.minute == null ? TimeOfDay.fromDateTime(now) : TimeOfDay(hour: was.hour!, minute: was.minute!),
-        builder: (context, child) => MediaQuery(data: MediaQuery.of(context).copyWith(alwaysUse24HourFormat: true), child: child!),
+        builder: (context, child) => glassDialog(MediaQuery(data: MediaQuery.of(context).copyWith(alwaysUse24HourFormat: true), child: child!)),
       );
       if (t == null || !context.mounted) return;
       // The same minute keeps its seconds.

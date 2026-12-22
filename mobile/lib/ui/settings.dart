@@ -1,18 +1,21 @@
 /// The Settings tab.
 library;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../app.dart';
 import '../core/store.dart';
 import '../core/vpn.dart';
 import '../pg/catalog.dart';
+import 'glass.dart';
+import 'icons.dart';
 import 'kit.dart';
 import 'network.dart';
 import 'splash.dart';
 
 /// The same as in pubspec.yaml; a test compares them.
-const appVersion = '0.6.0';
+const appVersion = '0.7.0';
 
 const rowLimits = [100, 500, 1000, 5000, 10000], timeLimits = [30, 60, 300, 900, 0], idleLimits = [5, 10, 15, 30, 60, 120, 0];
 
@@ -33,7 +36,8 @@ String timeLabel(int seconds) => switch (seconds) {
 
 /// A name, what it is set to, and a tap to change it.
 class SettingRow extends StatelessWidget {
-  const SettingRow(this.label, this.value, this.onTap, {super.key, this.color});
+  const SettingRow(this.label, this.value, this.onTap, {super.key, this.icon, this.color});
+  final Ic? icon;
   final String label, value;
   final VoidCallback onTap;
   final Color? color;
@@ -44,6 +48,7 @@ class SettingRow extends StatelessWidget {
       onTap: onTap,
       child: Row(
         children: [
+          if (icon != null) IconTile(icon!, color: color),
           Expanded(
             child: Text(
               label,
@@ -62,7 +67,8 @@ class SettingRow extends StatelessWidget {
 }
 
 class _SwitchRow extends StatelessWidget {
-  const _SwitchRow(this.label, this.on, this.onChanged, {this.about});
+  const _SwitchRow(this.icon, this.label, this.on, this.onChanged, {this.about});
+  final Ic icon;
   final String label;
   final String? about;
   final bool on;
@@ -73,6 +79,7 @@ class _SwitchRow extends StatelessWidget {
       onTap: () => onChanged(!on),
       child: Row(
         children: [
+          IconTile(icon),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -121,7 +128,7 @@ class _SettingsPageState extends State<SettingsPage> {
             child: Row(
               children: [
                 Expanded(child: Text(label(o), style: o == now ? bold : null)),
-                if (o == now) Icon(Icons.check, size: 20, color: C.link),
+                if (o == now) AppIcon(Ic.check, color: C.link),
               ],
             ),
           ),
@@ -174,101 +181,209 @@ class _SettingsPageState extends State<SettingsPage> {
 
   @override
   Widget build(BuildContext context) => ListView(
-    padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+    padding: EdgeInsets.fromLTRB(12, 0, 12, 16 + MediaQuery.paddingOf(context).bottom),
     children: [
       const Heading('Appearance'),
       Wrap(spacing: 6, runSpacing: 6, children: [for (final x in Look.values) Choice(x.label, s.look == x, () => _set(() => s.look = x))]),
-      const SizedBox(height: 6),
-      SettingRow('Text size of SQL and tables', '${s.textSize}', () => _pick('Text size of SQL and tables', const [12, 13, 14, 16, 18, 20], s.textSize, (v) => '$v', (v) => s.textSize = v)),
-      Container(
-        height: 56,
-        alignment: Alignment.centerLeft,
-        child: Text(
-          'SELECT total FROM orders',
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: mono.copyWith(fontSize: s.textSize.toDouble(), color: C.dim),
+      const SizedBox(height: 10),
+      Group([
+        SettingRow(
+          icon: Ic.text,
+          'Text size of SQL and tables',
+          '${s.textSize}',
+          () => _pick('Text size of SQL and tables', const [12, 13, 14, 16, 18, 20], s.textSize, (v) => '$v', (v) => s.textSize = v),
         ),
-      ),
-      _SwitchRow('Compact rows', s.compact, (v) => _set(() => s.compact = v), about: 'Shows more rows of a table at once.'),
-
+        Container(
+          height: 56,
+          alignment: Alignment.centerLeft,
+          child: Text(
+            'SELECT total FROM orders',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: mono.copyWith(fontSize: s.textSize.toDouble(), color: C.dim),
+          ),
+        ),
+        _SwitchRow(Ic.drop, 'Glass look', s.glass, (v) => _set(() => s.glass = v), about: 'Turn it off to save power or if the app feels slow.'),
+        _SwitchRow(Ic.rows, 'Compact rows', s.compact, (v) => _set(() => s.compact = v), about: 'Shows more rows of a table at once.'),
+      ]),
       const Heading('Queries'),
-      SettingRow('Row limit', count(s.rowLimit), () => _pick('Row limit', rowLimits, s.rowLimit, count, (v) => s.rowLimit = v)),
-      SettingRow('Stop queries after', timeLabel(s.timeoutS), () => _pick('Stop queries after', timeLimits, s.timeoutS, timeLabel, (v) => s.timeoutS = v)),
-      SettingRow('Load table rows', '${s.pageSize} at a time', () => _pick('Load table rows', const [50, 100, 200, 500], s.pageSize, (v) => '$v at a time', (v) => s.pageSize = v)),
-      _SwitchRow('Suggest queries while typing', s.ideas, (v) => _set(() => s.ideas = v)),
-      _SwitchRow('Keep a history of queries', s.keepHistory, (v) => _set(() => s.keepHistory = v)),
-
+      Group([
+        SettingRow(icon: Ic.lines, 'Row limit', count(s.rowLimit), () => _pick('Row limit', rowLimits, s.rowLimit, count, (v) => s.rowLimit = v)),
+        SettingRow(icon: Ic.clock, 'Stop queries after', timeLabel(s.timeoutS), () => _pick('Stop queries after', timeLimits, s.timeoutS, timeLabel, (v) => s.timeoutS = v)),
+        SettingRow(icon: Ic.tables, 'Load table rows', '${s.pageSize} at a time', () => _pick('Load table rows', const [50, 100, 200, 500], s.pageSize, (v) => '$v at a time', (v) => s.pageSize = v)),
+        _SwitchRow(Ic.idea, 'Suggest queries while typing', s.ideas, (v) => _set(() => s.ideas = v)),
+        _SwitchRow(Ic.history, 'Keep a history of queries', s.keepHistory, (v) => _set(() => s.keepHistory = v)),
+      ]),
       const Heading('Connection'),
-      _SwitchRow('Open the last server at start', s.reopen, (v) => _set(() => s.reopen = v)),
-      SettingRow(
-        'Production stays editable for',
-        '${s.editMinutes} min',
-        () => _pick('Production stays editable for', const [5, 10, 30, 60], s.editMinutes, (v) => '$v min', (v) => s.editMinutes = v),
-      ),
+      Group([
+        _SwitchRow(Ic.plug, 'Open the last server at start', s.reopen, (v) => _set(() => s.reopen = v)),
+        SettingRow(
+          icon: Ic.edit,
+          'Production stays editable for',
+          '${s.editMinutes} min',
+          () => _pick('Production stays editable for', const [5, 10, 30, 60], s.editMinutes, (v) => '$v min', (v) => s.editMinutes = v),
+        ),
+      ]),
 
       if (s.native.canVpn) ...[
         const Heading('VPN'),
-        SettingRow('VPN connections', switch (app.vpn.phase) {
-          VpnPhase.on => app.vpn.active!.name,
-          VpnPhase.connecting => 'Connecting…',
-          VpnPhase.off => 'Off',
-        }, () => openNetworks(context, app)),
-        SettingRow(
-          'Disconnect in the background after',
-          idleLabel(s.vpnIdle),
-          () => _pick('Disconnect in the background after', idleLimits, s.vpnIdle, idleLabel, (v) {
-            s.vpnIdle = v;
-            s.native.vpnIdle(v);
-          }),
-        ),
-        SettingRow(
-          'Use the VPN for',
-          scopeLabel(s.vpnWholePhone),
-          () => _pick('Use the VPN for', const [false, true], s.vpnWholePhone, scopeLabel, (v) {
-            s.vpnWholePhone = v;
-            if (app.vpn.phase == VpnPhase.on && app.vpn.wholePhone != v) app.say('This counts from the next time you connect the VPN');
-          }),
-        ),
-        if (s.vpnWholePhone)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 8),
-            child: Text(
-              'Your browser and all other apps use the VPN too.${s.vpnIdle == 0 ? '' : ' Using another app counts as background, so the VPN ends after ${idleLabel(s.vpnIdle)} there.'}',
-              style: dim14,
-            ),
+        Group([
+          SettingRow(icon: Ic.network, 'VPN connections', switch (app.vpn.phase) {
+            VpnPhase.on => app.vpn.active!.name,
+            VpnPhase.connecting => 'Connecting…',
+            VpnPhase.off => 'Off',
+          }, () => openNetworks(context, app)),
+          SettingRow(
+            icon: Ic.power,
+            'Disconnect in the background after',
+            idleLabel(s.vpnIdle),
+            () => _pick('Disconnect in the background after', idleLimits, s.vpnIdle, idleLabel, (v) {
+              s.vpnIdle = v;
+              s.native.vpnIdle(v);
+            }),
           ),
-        _SwitchRow('Offer the VPN at start', s.vpnAtStart, (v) => _set(() => s.vpnAtStart = v), about: 'Closing the app always ends the VPN.'),
+          SettingRow(
+            icon: Ic.phone,
+            'Use the VPN for',
+            scopeLabel(s.vpnWholePhone),
+            () => _pick('Use the VPN for', const [false, true], s.vpnWholePhone, scopeLabel, (v) {
+              s.vpnWholePhone = v;
+              if (app.vpn.phase == VpnPhase.on && app.vpn.wholePhone != v) app.say('This counts from the next time you connect the VPN');
+            }),
+          ),
+          if (s.vpnWholePhone)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: Text(
+                'Your browser and all other apps use the VPN too.${s.vpnIdle == 0 ? '' : ' Using another app counts as background, so the VPN ends after ${idleLabel(s.vpnIdle)} there.'}',
+                style: dim14,
+              ),
+            ),
+          _SwitchRow(Ic.shield, 'Offer the VPN at start', s.vpnAtStart, (v) => _set(() => s.vpnAtStart = v), about: 'Closing the app always ends the VPN.'),
+        ]),
       ],
 
       const Heading('Privacy'),
-      if (s.native.canProtect) ...[
-        _SwitchRow('App lock', s.appLock, _appLock, about: 'Asks for your fingerprint or PIN at start and after a minute away.'),
-        _SwitchRow('Hide the screen', s.hideScreen, _hideScreen, about: 'Blocks screenshots and hides the app in the list of recent apps.'),
-      ],
-      SettingRow(
-        'Forget all saved passwords',
-        '',
-        () =>
-            _confirm('Forget all saved passwords?', 'Servers and VPNs stay in the list. The app asks for the password when you connect.', 'Forget passwords', s.forgetPasswords, 'Passwords forgotten'),
-        color: C.error,
-      ),
-      SettingRow(
-        'Clear history',
-        '',
-        () => _confirm('Clear the history?', 'Saved queries stay.', 'Clear history', () async {
-          s.history.clear();
-          await s.save();
-        }, 'History cleared'),
-        color: C.error,
-      ),
-
+      Group([
+        if (s.native.canProtect) ...[
+          _SwitchRow(Ic.lock, 'App lock', s.appLock, _appLock, about: 'Asks for your fingerprint or PIN at start and after a minute away.'),
+          _SwitchRow(Ic.view, 'Hide the screen', s.hideScreen, _hideScreen, about: 'Blocks screenshots and hides the app in the list of recent apps.'),
+        ],
+        SettingRow(
+          icon: Ic.key,
+          'Forget all saved passwords',
+          '',
+          () => _confirm(
+            'Forget all saved passwords?',
+            'Servers and VPNs stay in the list. The app asks for the password when you connect.',
+            'Forget passwords',
+            s.forgetPasswords,
+            'Passwords forgotten',
+          ),
+          color: C.error,
+        ),
+        SettingRow(
+          icon: Ic.trash,
+          'Clear history',
+          '',
+          () => _confirm('Clear the history?', 'Saved queries stay.', 'Clear history', () async {
+            s.history.clear();
+            await s.save();
+          }, 'History cleared'),
+          color: C.error,
+        ),
+      ]),
       const Heading('About'),
-      SettingRow('Open source licences', '', () => showLicensePage(context: context, applicationName: appName, applicationVersion: appVersion)),
+      Group([SettingRow(icon: Ic.page, 'Open source licences', '', () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const LicencesPage())))]),
       Padding(
         padding: const EdgeInsets.only(top: 14),
         child: Text('$appName $appVersion', style: dim14),
       ),
     ],
+  );
+}
+
+/// The open source parts of the app; a tap shows the licences of one.
+class LicencesPage extends StatefulWidget {
+  const LicencesPage({super.key});
+  @override
+  State<LicencesPage> createState() => _LicencesPageState();
+}
+
+class _LicencesPageState extends State<LicencesPage> {
+  late final Future<Map<String, List<String>>> _all = _load();
+
+  static Future<Map<String, List<String>>> _load() async {
+    final found = <String, List<String>>{};
+    await for (final x in LicenseRegistry.licenses) {
+      final text = x.paragraphs.map((p) => p.text).join('\n\n');
+      for (final name in x.packages) {
+        (found[name] ??= []).add(text);
+      }
+    }
+    return {for (final n in found.keys.toList()..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()))) n: found[n]!};
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    body: Aurora(
+      child: SafeArea(
+        bottom: false,
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(6, 8, 16, 8),
+              child: Row(
+                children: [
+                  IconButton(
+                    onPressed: () => Navigator.pop(context),
+                    tooltip: 'Back',
+                    icon: AppIcon(Ic.back, size: 26, color: C.text),
+                  ),
+                  const Expanded(
+                    child: Text('Open source licences', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600)),
+                  ),
+                ],
+              ),
+            ),
+            Expanded(
+              child: FutureBuilder(
+                future: _all,
+                builder: (context, all) => ListView(
+                  padding: EdgeInsets.fromLTRB(12, 0, 12, 16 + MediaQuery.paddingOf(context).bottom),
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(4, 0, 4, 12),
+                      child: Text(all.hasError ? 'The licences could not be read: ${all.error}' : 'Parts made by others in $appName $appVersion', style: dim14),
+                    ),
+                    for (final MapEntry(key: name, value: texts) in (all.data ?? const <String, List<String>>{}).entries)
+                      CardRow(
+                        onTap: () => openSheet<void>(
+                          context,
+                          name,
+                          (_, _) => [
+                            for (final t in texts)
+                              Padding(
+                                padding: const EdgeInsets.only(bottom: 20),
+                                child: SelectableText(t, style: dim14),
+                              ),
+                          ],
+                        ),
+                        child: Row(
+                          children: [
+                            const IconTile(Ic.page),
+                            Expanded(child: Text(name, style: bold)),
+                            const AppIcon(Ic.chevron, size: 18),
+                          ],
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    ),
   );
 }

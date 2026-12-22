@@ -10,6 +10,8 @@ import '../pg/catalog.dart';
 import '../pg/sql.dart';
 import '../pg/wire.dart';
 import 'grid.dart';
+import 'glass.dart';
+import 'icons.dart';
 import 'kit.dart';
 import 'row_fields.dart';
 
@@ -167,53 +169,28 @@ class _TablePageState extends State<TablePage> {
         if (!did && !applying) _review(error: 'Apply or discard these changes before leaving.');
       },
       child: Scaffold(
-        body: Stack(
-          children: [
-            Column(
-              children: [
-                TopBar(
-                  title: table?.label ?? 'New table',
-                  line: '${server.database}, ${server.env.label.toLowerCase()}',
-                  env: server.env,
-                  canEdit: canEdit,
-                  onLock: isView ? null : _lock,
-                  onBack: () => Navigator.maybePop(context),
-                ),
-                if (table != null)
-                  Row(
-                    children: [
-                      for (final (i, l) in const ['Rows', 'Structure'].indexed)
-                        Expanded(
-                          child: Semantics(
-                            selected: (i == 0) == onRows,
-                            button: true,
-                            child: Material(
-                              color: (i == 0) == onRows ? C.bg : C.panel,
-                              child: InkWell(
-                                onTap: () => setState(() => onRows = i == 0),
-                                child: Container(
-                                  height: 46,
-                                  alignment: Alignment.center,
-                                  decoration: BoxDecoration(
-                                    border: Border(bottom: BorderSide(width: 2, color: (i == 0) == onRows ? C.link : C.line)),
-                                  ),
-                                  child: Text(
-                                    l,
-                                    style: TextStyle(fontWeight: FontWeight.w600, color: (i == 0) == onRows ? C.text : C.dim),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                    ],
+        body: Aurora(
+          child: Stack(
+            children: [
+              Column(
+                children: [
+                  TopBar(
+                    title: table?.label ?? 'New table',
+                    line: '${server.database}, ${server.env.label.toLowerCase()}',
+                    env: server.env,
+                    canEdit: canEdit,
+                    onLock: isView ? null : _lock,
+                    onBack: () => Navigator.maybePop(context),
                   ),
-                Expanded(child: onRows ? _rows() : _structure()),
-                _buttons(n),
-              ],
-            ),
-            NoteBar(app.note),
-          ],
+                  if (table != null)
+                    Padding(padding: const EdgeInsets.fromLTRB(12, 2, 12, 4), child: Segments(const ['Rows', 'Structure'], onRows ? 0 : 1, (i) => setState(() => onRows = i == 0), expand: true)),
+                  Expanded(child: onRows ? _rows() : _structure()),
+                  _buttons(n),
+                ],
+              ),
+              NoteBar(app.note),
+            ],
+          ),
         ),
       ),
     );
@@ -221,18 +198,18 @@ class _TablePageState extends State<TablePage> {
 
   Widget _buttons(int n) {
     final review = draft.isNew || n > 0;
-    final add = Btn.soft(onRows ? 'Add row' : 'Add column', onRows ? () => _openRow(null) : () => _openColumn(null), height: 54, size: 16);
+    final add = Btn.soft(onRows ? 'Add row' : 'Add column', onRows ? () => _openRow(null) : () => _openColumn(null), height: 54, size: 16, icon: Ic.add);
     return Container(
       padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-      decoration: BoxDecoration(
-        border: Border(top: BorderSide(color: C.line)),
-      ),
       child: SafeArea(
         top: false,
         child: isView
             ? Text('A view shows data from other tables. It cannot be edited here.', style: dim14)
             : !canEdit
-            ? SizedBox(width: double.infinity, child: Btn.soft('Turn on editing', app.unlock, height: 54, size: 17))
+            ? SizedBox(
+                width: double.infinity,
+                child: Btn.soft('Turn on editing', app.unlock, height: 54, size: 17, icon: Ic.lock),
+              )
             : Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -287,7 +264,7 @@ class _TablePageState extends State<TablePage> {
                   children: [
                     Material(
                       color: C.soft,
-                      borderRadius: BorderRadius.circular(8),
+                      borderRadius: BorderRadius.circular(Glass.round(18, 8)),
                       clipBehavior: Clip.antiAlias,
                       child: InkWell(
                         onTap: _openFilter,
@@ -296,7 +273,7 @@ class _TablePageState extends State<TablePage> {
                           padding: const EdgeInsets.symmetric(horizontal: 14),
                           child: Row(
                             children: [
-                              Icon(Icons.filter_list, size: 18, color: C.softText),
+                              AppIcon(Ic.filter, size: 19, color: C.softText),
                               SizedBox(width: 8),
                               Text(
                                 'Filter',
@@ -320,13 +297,13 @@ class _TablePageState extends State<TablePage> {
                               padding: const EdgeInsets.symmetric(horizontal: 12),
                               decoration: BoxDecoration(
                                 border: Border.all(color: C.field),
-                                borderRadius: BorderRadius.circular(8),
+                                borderRadius: BorderRadius.circular(Glass.round(18, 8)),
                               ),
                               child: Row(
                                 children: [
                                   Text(f.label, style: const TextStyle(fontSize: 14)),
                                   const SizedBox(width: 8),
-                                  Icon(Icons.close, size: 16, color: C.dim),
+                                  const AppIcon(Ic.close, size: 16),
                                 ],
                               ),
                             ),
@@ -349,98 +326,100 @@ class _TablePageState extends State<TablePage> {
             const SizedBox(width: 6),
           ],
         ),
-        Divider(height: 1, color: C.line),
         Expanded(
-          child: loadError != null
-              ? Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(28),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          loadError!,
-                          textAlign: TextAlign.center,
-                          style: TextStyle(color: C.error),
-                        ),
-                        LinkBtn('Try again', _reload),
-                      ],
-                    ),
-                  ),
-                )
-              : loading && rows.isEmpty
-              ? Center(
-                  child: Text('Loading…', style: TextStyle(color: C.dim)),
-                )
-              : DataGrid(
-                  fontFamily: 'JetBrains Mono',
-                  heads: [for (final c in cols) c.name],
-                  right: [for (final c in cols) c.isNumber],
-                  rows: rows.length,
-                  arrow: (c) => cols[c].orig?.name != sortBy || sortBy == null ? '' : (sortDesc ? ' ↓' : ' ↑'),
-                  onHead: (c) {
-                    final n = cols[c].orig?.name;
-                    if (n == null) return;
-                    _refilter(() {
-                      if (sortBy != n) {
-                        sortBy = n;
-                        sortDesc = false;
-                      } else if (!sortDesc) {
-                        sortDesc = true;
-                      } else {
-                        sortBy = null;
-                      }
-                    });
-                  },
-                  mark: (i) {
-                    final r = rows[i];
-                    if (r.deleted) return ('−', C.error);
-                    if (r.isNew) return ('+', C.green);
-                    if (cols.any((c) => c.orig != null && r.values[c.id] != r.orig![c.id])) return ('~', C.amber);
-                    return ('${i + 1}', C.faint);
-                  },
-                  cell: (i, j) {
-                    final r = rows[i], c = cols[j], v = r.values[c.id], gone = r.deleted || c.dropped;
-                    final changed = !r.isNew && c.orig != null && v != r.orig![c.id];
-                    final unset = !r.values.containsKey(c.id);
-                    return GridCell(
-                      unset
-                          ? (c.filled
-                                ? 'auto'
-                                : c.def.isNotEmpty
-                                ? c.def
-                                : null)
-                          : v,
-                      color: gone
-                          ? C.redText
-                          : unset
-                          ? C.faint
-                          : C.text,
-                      bg: gone
-                          ? C.redBg
-                          : r.isNew
-                          ? C.greenBg
-                          : changed
-                          ? C.amberBg
-                          : null,
-                      strong: changed,
-                      struck: gone,
-                    );
-                  },
-                  onRow: (i) => _openRow(rows[i]),
-                  footer: rows.isEmpty
-                      ? Padding(
-                          padding: const EdgeInsets.all(28),
-                          child: Text(
-                            filters.isNotEmpty ? 'No rows match. Remove a filter to see more.' : 'No rows yet.',
+          child: Solid(
+            whole: lowScreen(context),
+            child: loadError != null
+                ? Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(28),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            loadError!,
                             textAlign: TextAlign.center,
-                            style: TextStyle(color: C.dim),
+                            style: TextStyle(color: C.error),
                           ),
-                        )
-                      : more
-                      ? Padding(padding: const EdgeInsets.all(12), child: Btn(loading ? 'Loading…' : 'Show $_page more', loading ? null : _more))
-                      : null,
-                ),
+                          LinkBtn('Try again', _reload),
+                        ],
+                      ),
+                    ),
+                  )
+                : loading && rows.isEmpty
+                ? Center(
+                    child: Text('Loading…', style: TextStyle(color: C.dim)),
+                  )
+                : DataGrid(
+                    fontFamily: 'JetBrains Mono',
+                    heads: [for (final c in cols) c.name],
+                    right: [for (final c in cols) c.isNumber],
+                    rows: rows.length,
+                    arrow: (c) => cols[c].orig?.name != sortBy || sortBy == null ? '' : (sortDesc ? ' ↓' : ' ↑'),
+                    onHead: (c) {
+                      final n = cols[c].orig?.name;
+                      if (n == null) return;
+                      _refilter(() {
+                        if (sortBy != n) {
+                          sortBy = n;
+                          sortDesc = false;
+                        } else if (!sortDesc) {
+                          sortDesc = true;
+                        } else {
+                          sortBy = null;
+                        }
+                      });
+                    },
+                    mark: (i) {
+                      final r = rows[i];
+                      if (r.deleted) return ('−', C.error);
+                      if (r.isNew) return ('+', C.green);
+                      if (cols.any((c) => c.orig != null && r.values[c.id] != r.orig![c.id])) return ('~', C.amber);
+                      return ('${i + 1}', C.faint);
+                    },
+                    cell: (i, j) {
+                      final r = rows[i], c = cols[j], v = r.values[c.id], gone = r.deleted || c.dropped;
+                      final changed = !r.isNew && c.orig != null && v != r.orig![c.id];
+                      final unset = !r.values.containsKey(c.id);
+                      return GridCell(
+                        unset
+                            ? (c.filled
+                                  ? 'auto'
+                                  : c.def.isNotEmpty
+                                  ? c.def
+                                  : null)
+                            : v,
+                        color: gone
+                            ? C.redText
+                            : unset
+                            ? C.faint
+                            : C.text,
+                        bg: gone
+                            ? C.redBg
+                            : r.isNew
+                            ? C.greenBg
+                            : changed
+                            ? C.amberBg
+                            : null,
+                        strong: changed,
+                        struck: gone,
+                      );
+                    },
+                    onRow: (i) => _openRow(rows[i]),
+                    footer: rows.isEmpty
+                        ? Padding(
+                            padding: const EdgeInsets.all(28),
+                            child: Text(
+                              filters.isNotEmpty ? 'No rows match. Remove a filter to see more.' : 'No rows yet.',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(color: C.dim),
+                            ),
+                          )
+                        : more
+                        ? Padding(padding: const EdgeInsets.all(12), child: Btn(loading ? 'Loading…' : 'Show $_page more', loading ? null : _more))
+                        : null,
+                  ),
+          ),
         ),
       ],
     );
@@ -454,11 +433,12 @@ class _TablePageState extends State<TablePage> {
   }
 
   Widget _structure() {
-    Widget line(String name, String detail, Widget? end, {bool struck = false, VoidCallback? onTap}) => ListRow(
+    Widget line(Ic icon, String name, String detail, Widget? end, {bool struck = false, VoidCallback? onTap}) => ListRow(
       onTap: onTap,
       minHeight: 60,
       child: Row(
         children: [
+          IconTile(icon),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -481,52 +461,59 @@ class _TablePageState extends State<TablePage> {
       ),
     );
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
+      padding: const EdgeInsets.fromLTRB(12, 0, 12, 20),
       children: [
         if (draft.isNew) ...[const SizedBox(height: 16), Field('Table name', initial: draft.name, onChanged: (v) => draft.name = v.trim())],
         const Heading('Columns'),
-        for (final c in draft.columns)
-          line(
-            c.name,
-            c.detail,
-            c.dropped
-                ? tag('Drop', C.redText, C.redBg)
-                : c.orig == null && !draft.isNew
-                ? tag('New', C.green, C.greenBg)
-                : c.changed
-                ? tag('Changed', C.changed, C.amberBg)
-                : c.pk
-                ? tag('Primary key', C.text, C.button)
-                : null,
-            struck: c.dropped,
-            onTap: isView ? null : () => canEdit ? _openColumn(c) : _say('Turn on editing to change columns'),
-          ),
+        Group([
+          for (final c in draft.columns)
+            line(
+              c.pk ? Ic.key : Ic.rows,
+              c.name,
+              c.detail,
+              c.dropped
+                  ? tag('Drop', C.redText, C.redBg)
+                  : c.orig == null && !draft.isNew
+                  ? tag('New', C.green, C.greenBg)
+                  : c.changed
+                  ? tag('Changed', C.changed, C.amberBg)
+                  : c.pk
+                  ? tag('Primary key', C.text, C.button)
+                  : null,
+              struck: c.dropped,
+              onTap: isView ? null : () => canEdit ? _openColumn(c) : _say('Turn on editing to change columns'),
+            ),
+        ]),
         if (table != null && !isView) ...[
           const Heading('Indexes'),
           if (draft.indexes.isEmpty) Text(loading ? 'Loading…' : 'None', style: dim14),
-          for (final x in draft.indexes)
-            line(
-              x.name,
-              '${x.columns.isEmpty ? x.definition : x.columns.map((i) => draft.columns.where((c) => c.id == i).firstOrNull?.name ?? '').join(', ')}${x.unique ? ', unique' : ''}',
-              canEdit && !x.primary && !x.fixed
-                  ? LinkBtn(
-                      x.dropped
-                          ? 'Keep'
-                          : x.fresh
-                          ? 'Remove'
-                          : 'Drop',
-                      () => setState(() => x.fresh ? draft.indexes.remove(x) : x.dropped = !x.dropped),
-                      color: x.dropped ? C.link : C.error,
-                    )
-                  : null,
-              struck: x.dropped,
-            ),
+          if (draft.indexes.isNotEmpty)
+            Group([
+              for (final x in draft.indexes)
+                line(
+                  Ic.search,
+                  x.name,
+                  '${x.columns.isEmpty ? x.definition : x.columns.map((i) => draft.columns.where((c) => c.id == i).firstOrNull?.name ?? '').join(', ')}${x.unique ? ', unique' : ''}',
+                  canEdit && !x.primary && !x.fixed
+                      ? LinkBtn(
+                          x.dropped
+                              ? 'Keep'
+                              : x.fresh
+                              ? 'Remove'
+                              : 'Drop',
+                          () => setState(() => x.fresh ? draft.indexes.remove(x) : x.dropped = !x.dropped),
+                          color: x.dropped ? C.link : C.error,
+                        )
+                      : null,
+                  struck: x.dropped,
+                ),
+            ]),
           if (canEdit) ...[
-            LinkBtn('Add index', _openIndex, size: 15),
+            LinkBtn('Add index', _openIndex, size: 15, icon: Ic.add),
             const SizedBox(height: 14),
             Row(
               children: [
-                Expanded(child: Btn('Rename table', _openRename)),
+                Expanded(child: Btn('Rename table', _openRename, icon: Ic.edit)),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Btn.danger(draft.dropTable ? 'Keep table' : 'Drop table', () {

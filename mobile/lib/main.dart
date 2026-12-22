@@ -6,8 +6,11 @@ import 'package:flutter/services.dart';
 
 import 'app.dart';
 import 'core/store.dart';
+import 'ui/glass.dart';
+import 'ui/icons.dart';
 import 'ui/kit.dart';
 import 'ui/lists.dart';
+import 'ui/nav.dart';
 import 'ui/network.dart';
 import 'ui/query.dart';
 import 'ui/settings.dart';
@@ -23,6 +26,9 @@ Future<void> main() async {
   });
   final store = await Store.open(const Native());
   if (store.hideScreen && store.native.canProtect) await store.native.hideScreen(true).catchError((_) {});
+  SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+  await Glass.load();
+  GlassLight.live = true;
   runApp(StudioApp(AppState(store)));
 }
 
@@ -196,22 +202,30 @@ class LockScreen extends StatelessWidget {
   Widget build(BuildContext context) => AnnotatedRegion(
     value: barStyle(dark: C.now.isDark),
     child: Scaffold(
-      body: Center(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(28),
-          child: Column(
-            children: [
-              Icon(Icons.lock_outline, size: 40, color: C.dim),
-              const SizedBox(height: 14),
-              const Text(
-                '$appName is locked',
-                textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 19, fontWeight: FontWeight.w600),
+      body: Aurora(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(28),
+            child: Frost(
+              radius: 30,
+              child: Padding(
+                padding: const EdgeInsets.all(28),
+                child: Column(
+                  children: [
+                    AppIcon(Ic.lock, size: 46, color: C.link),
+                    const SizedBox(height: 14),
+                    const Text(
+                      '$appName is locked',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 19, fontWeight: FontWeight.w600),
+                    ),
+                    const SizedBox(height: 18),
+                    ErrorLine(error),
+                    Btn.main('Unlock', onUnlock, icon: Ic.key),
+                  ],
+                ),
               ),
-              const SizedBox(height: 18),
-              ErrorLine(error),
-              Btn.main('Unlock', onUnlock),
-            ],
+            ),
           ),
         ),
       ),
@@ -223,32 +237,24 @@ class Home extends StatelessWidget {
   const Home(this.app, {super.key});
   final AppState app;
 
-  static const _nav = [
-    (Nav.query, 'Query', Icons.terminal),
-    (Nav.tables, 'Tables', Icons.table_chart_outlined),
-    (Nav.saved, 'Saved', Icons.bookmark_border),
-    (Nav.servers, 'Servers', Icons.dns_outlined),
-    (Nav.settings, 'Settings', Icons.settings_outlined),
-  ];
-
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: app,
     builder: (context, _) {
       final s = app.server;
       final needsServer = s == null && (app.nav == Nav.query || app.nav == Nav.tables);
-      final low = lowScreen(context), typing = app.typing && app.nav == Nav.query, showNav = !typing;
+      final media = MediaQuery.of(context), low = lowScreen(context), typing = app.typing && app.nav == Nav.query, keyboard = media.viewInsets.bottom > 0 && (ModalRoute.isCurrentOf(context) ?? true);
+      final showNav = !typing && (low || !keyboard);
       final page = Column(
         children: [
           if (s == null)
-            Container(
-              color: C.panel,
+            const SizedBox(
               width: double.infinity,
-              child: const SafeArea(
+              child: SafeArea(
                 bottom: false,
                 child: Padding(
-                  padding: EdgeInsets.fromLTRB(16, 20, 16, 18),
-                  child: Text(appName, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
+                  padding: EdgeInsets.fromLTRB(20, 18, 16, 12),
+                  child: Text(appName, style: TextStyle(fontSize: 22, fontWeight: FontWeight.w600)),
                 ),
               ),
             )
@@ -279,7 +285,7 @@ class Home extends StatelessWidget {
                         children: [
                           Text('Connect to a server first.', style: TextStyle(color: C.dim)),
                           const SizedBox(height: 12),
-                          Btn.main('Servers', () => app.update(() => app.nav = Nav.servers)),
+                          Btn.main('Servers', () => app.update(() => app.nav = Nav.servers), icon: Ic.servers),
                         ],
                       ),
                     ),
@@ -292,90 +298,32 @@ class Home extends StatelessWidget {
                     Nav.settings => SettingsPage(app),
                   },
           ),
-          if (showNav && !low) _navBar(false),
         ],
       );
       return Scaffold(
-        body: Stack(
-          children: [
-            // The same tree with and without the side bar, so the editor keeps its text and focus.
-            Row(
-              children: [
-                if (low && showNav) _navBar(true),
-                Expanded(key: const ValueKey('page'), child: page),
-              ],
-            ),
-            if (!app.typing) NoteBar(app.note),
-          ],
+        body: Aurora(
+          child: Stack(
+            children: [
+              // The same tree with and without the side bar, so the editor keeps its text and focus.
+              Row(
+                children: [
+                  if (low && showNav) NavBar(app, side: true),
+                  Expanded(
+                    key: const ValueKey('page'),
+                    // Pages run on behind the bar; this tells them how much of their end it covers.
+                    child: MediaQuery(
+                      data: showNav && !low ? media.copyWith(padding: media.padding.copyWith(bottom: NavBar.room(context))) : media,
+                      child: page,
+                    ),
+                  ),
+                ],
+              ),
+              if (showNav && !low) Positioned(left: 0, right: 0, bottom: 0, child: NavBar(app)),
+              if (!app.typing) NoteBar(app.note),
+            ],
+          ),
         ),
       );
     },
   );
-
-  /// Along the bottom; along the side when the phone is on its side.
-  Widget _navBar(bool side) {
-    final items = [
-      for (final (n, label, icon) in _nav)
-        Expanded(
-          child: Semantics(
-            selected: n == app.nav,
-            button: true,
-            child: InkWell(
-              onTap: () => app.update(() => app.nav = n),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 6),
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(icon, size: 23, color: n == app.nav ? C.link : C.dim),
-                    const SizedBox(height: 2),
-                    FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: Text(
-                        label,
-                        maxLines: 1,
-                        style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: n == app.nav ? C.link : C.dim),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ),
-    ];
-    return Container(
-      decoration: BoxDecoration(
-        color: C.panel,
-        border: side ? Border(right: BorderSide(color: C.line)) : Border(top: BorderSide(color: C.line)),
-      ),
-      child: SafeArea(
-        top: side,
-        right: false,
-        child: side
-            ? SizedBox(
-                width: 76,
-                // All tabs in view on a low screen; very low ones scroll.
-                child: LayoutBuilder(
-                  builder: (context, box) => SingleChildScrollView(
-                    child: Column(
-                      children: [
-                        for (final i in items)
-                          SizedBox(
-                            height: (box.maxHeight / items.length).clamp(58, 74),
-                            child: Column(children: [i]),
-                          ),
-                      ],
-                    ),
-                  ),
-                ),
-              )
-            : Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                child: Row(children: items),
-              ),
-      ),
-    );
-  }
 }

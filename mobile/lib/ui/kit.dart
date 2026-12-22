@@ -1,10 +1,14 @@
 /// Colours and small parts shared by every screen, from the "IDE style" design.
 library;
 
+import 'dart:math';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../core/store.dart';
+import 'glass.dart';
+import 'icons.dart';
 
 /// The colours of one theme.
 class Palette {
@@ -282,10 +286,12 @@ bool applyLook(Store s, Brightness phone) {
     Look.black => Palette.black,
   };
   final size = s.textSize.toDouble();
-  if (C.now == p && Cells.size == size && Cells.compact == s.compact) return false;
+  if (C.now == p && Cells.size == size && Cells.compact == s.compact && Glass.on == s.glass) return false;
   C.now = p;
   Cells.size = size;
   Cells.compact = s.compact;
+  Glass.on = s.glass;
+  GlassLight.follow(s.glass);
   return true;
 }
 
@@ -294,7 +300,8 @@ SystemUiOverlayStyle barStyle({required bool dark}) => SystemUiOverlayStyle(
   statusBarColor: Colors.transparent,
   statusBarIconBrightness: dark ? Brightness.light : Brightness.dark,
   statusBarBrightness: dark ? Brightness.dark : Brightness.light,
-  systemNavigationBarColor: C.panel,
+  systemNavigationBarColor: Colors.transparent,
+  systemNavigationBarContrastEnforced: false,
   systemNavigationBarIconBrightness: C.now.isDark ? Brightness.light : Brightness.dark,
 );
 
@@ -311,11 +318,16 @@ Color envColor(Env e) => switch (e) {
 // Material spaces letters out; the design does not.
 const _tight = TextStyle(letterSpacing: 0), _body = TextStyle(letterSpacing: 0, fontSize: 15);
 
+ShapeBorder get _dialog => RoundedRectangleBorder(borderRadius: const BorderRadius.all(Radius.circular(30)), side: Glass.on ? glassEdge : BorderSide.none);
+Color get _dialogColor => Glass.on ? C.panel.withValues(alpha: .86) : C.panel;
+
 ThemeData theme() {
   final base = ThemeData(brightness: C.now.isDark ? Brightness.dark : Brightness.light, fontFamily: 'Inter', colorSchemeSeed: C.blue);
   return base.copyWith(
     scaffoldBackgroundColor: C.bg,
     splashFactory: InkSparkle.splashFactory,
+    datePickerTheme: DatePickerThemeData(backgroundColor: _dialogColor, surfaceTintColor: Colors.transparent, shape: _dialog),
+    timePickerTheme: TimePickerThemeData(backgroundColor: _dialogColor, shape: _dialog),
     textTheme: base.textTheme.apply(bodyColor: C.text, displayColor: C.text).merge(const TextTheme(bodyLarge: _tight, bodyMedium: _body, bodySmall: _tight, labelLarge: _tight, titleMedium: _tight)),
     textSelectionTheme: TextSelectionThemeData(cursorColor: C.text, selectionColor: Color(0x662d6bdb), selectionHandleColor: C.link),
     switchTheme: SwitchThemeData(
@@ -341,13 +353,14 @@ enum _Kind { plain, main, soft, danger }
 
 /// A filled button from the design.
 class Btn extends StatelessWidget {
-  const Btn(this.label, this.onTap, {super.key, this.color, this.textColor, this.height = 48, this.padding = 14, this.size = 15}) : _kind = _Kind.plain;
-  const Btn.main(this.label, this.onTap, {super.key, this.height = 52, this.padding = 14, this.size = 16}) : _kind = _Kind.main, color = null, textColor = null;
-  const Btn.soft(this.label, this.onTap, {super.key, this.height = 48, this.padding = 14, this.size = 15}) : _kind = _Kind.soft, color = null, textColor = null;
-  const Btn.danger(this.label, this.onTap, {super.key, this.height = 48, this.padding = 14, this.size = 15}) : _kind = _Kind.danger, color = null, textColor = null;
+  const Btn(this.label, this.onTap, {super.key, this.icon, this.color, this.textColor, this.height = 48, this.padding = 14, this.size = 15}) : _kind = _Kind.plain;
+  const Btn.main(this.label, this.onTap, {super.key, this.icon, this.height = 52, this.padding = 14, this.size = 16}) : _kind = _Kind.main, color = null, textColor = null;
+  const Btn.soft(this.label, this.onTap, {super.key, this.icon, this.height = 48, this.padding = 14, this.size = 15}) : _kind = _Kind.soft, color = null, textColor = null;
+  const Btn.danger(this.label, this.onTap, {super.key, this.icon, this.height = 48, this.padding = 14, this.size = 15}) : _kind = _Kind.danger, color = null, textColor = null;
 
   final String label;
   final VoidCallback? onTap;
+  final Ic? icon;
   final _Kind _kind;
   final Color? color, textColor;
   final double height, padding, size;
@@ -360,26 +373,44 @@ class Btn extends StatelessWidget {
       _Kind.soft => (C.soft, C.softText),
       _Kind.danger => (C.redBg, C.redText),
     };
+    final ink = onTap == null ? C.dim : front,
+        words = Text(
+          label,
+          textAlign: TextAlign.center,
+          style: TextStyle(fontWeight: FontWeight.w600, fontSize: size, color: ink),
+        );
+    final shape = BorderRadius.circular(Glass.round(min(height / 2, 18), 8));
     return Semantics(
       button: true,
       enabled: onTap != null,
-      child: Material(
-        color: onTap == null ? C.button : back,
-        borderRadius: BorderRadius.circular(8),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          child: ConstrainedBox(
-            constraints: BoxConstraints(minHeight: height),
-            child: Padding(
-              padding: EdgeInsets.symmetric(horizontal: padding, vertical: 6),
-              child: Center(
-                widthFactor: 1,
-                heightFactor: 1,
-                child: Text(
-                  label,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(fontWeight: FontWeight.w600, fontSize: size, color: onTap == null ? C.dim : front),
+      child: Pressable(
+        builder: (down) => CustomPaint(
+          foregroundPainter: Glass.on ? Shine(shape, C.now.isDark, strength: .7, glint: .2) : null,
+          child: Material(
+            color: onTap == null ? C.button : back,
+            borderRadius: shape,
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: onTap,
+              onHighlightChanged: down,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(minHeight: height),
+                child: Padding(
+                  padding: EdgeInsets.symmetric(horizontal: padding, vertical: 6),
+                  child: Center(
+                    widthFactor: 1,
+                    heightFactor: 1,
+                    child: icon == null
+                        ? words
+                        : Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              AppIcon(icon!, size: size + 4, color: ink),
+                              const SizedBox(width: 7),
+                              Flexible(child: words),
+                            ],
+                          ),
+                  ),
                 ),
               ),
             ),
@@ -391,7 +422,8 @@ class Btn extends StatelessWidget {
 }
 
 class LinkBtn extends StatelessWidget {
-  const LinkBtn(this.label, this.onTap, {super.key, this.color, this.size = 14});
+  const LinkBtn(this.label, this.onTap, {super.key, this.icon, this.color, this.size = 14});
+  final Ic? icon;
   final String label;
   final VoidCallback? onTap;
   final Color? color;
@@ -407,9 +439,17 @@ class LinkBtn extends StatelessWidget {
         child: Center(
           widthFactor: 1,
           heightFactor: 1,
-          child: Text(
-            label,
-            style: TextStyle(fontWeight: FontWeight.w600, fontSize: size, color: color ?? C.link),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (icon != null) ...[AppIcon(icon!, size: size + 4, color: color ?? C.link), const SizedBox(width: 6)],
+              Flexible(
+                child: Text(
+                  label,
+                  style: TextStyle(fontWeight: FontWeight.w600, fontSize: size, color: color ?? C.link),
+                ),
+              ),
+            ],
           ),
         ),
       ),
@@ -426,7 +466,7 @@ class Choice extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Semantics(
     selected: on,
-    child: Btn(label, onTap, color: on ? C.blue : C.button, textColor: on ? Colors.white : C.text, height: 44, padding: 12),
+    child: Btn(label, onTap, color: on ? C.blue : C.button, textColor: on ? Colors.white : C.text, height: 44, padding: 13),
   );
 }
 
@@ -446,11 +486,12 @@ class Segments extends StatelessWidget {
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTap: () => onPick(i),
-            child: Container(
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 180),
               height: 40,
               padding: const EdgeInsets.symmetric(horizontal: 14),
               alignment: Alignment.center,
-              decoration: BoxDecoration(color: i == index ? C.picked : null, borderRadius: BorderRadius.circular(7)),
+              decoration: BoxDecoration(color: i == index ? C.picked : C.picked.withAlpha(0), borderRadius: BorderRadius.circular(Glass.round(20, 7))),
               child: Text(l, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
             ),
           ),
@@ -458,7 +499,7 @@ class Segments extends StatelessWidget {
     ];
     return Container(
       padding: const EdgeInsets.all(3),
-      decoration: BoxDecoration(color: C.button, borderRadius: BorderRadius.circular(9)),
+      decoration: BoxDecoration(color: C.button, borderRadius: BorderRadius.circular(Glass.round(23, 9))),
       child: Row(
         mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min,
         children: [for (final p in parts) expand ? Expanded(child: p) : p],
@@ -485,7 +526,7 @@ class _EyeState extends State<_Eye> {
     IconButton(
       tooltip: hidden ? 'Show the password' : 'Hide the password',
       onPressed: () => setState(() => hidden = !hidden),
-      icon: Icon(hidden ? Icons.visibility_outlined : Icons.visibility_off_outlined, size: 20, color: C.dim),
+      icon: AppIcon(Ic.view, on: !hidden),
     ),
   );
 }
@@ -603,7 +644,7 @@ class Field extends StatelessWidget {
   );
 
   static OutlineInputBorder _border(Color c) => OutlineInputBorder(
-    borderRadius: BorderRadius.circular(8),
+    borderRadius: BorderRadius.circular(Glass.round(14, 8)),
     borderSide: BorderSide(color: c),
   );
 }
@@ -653,11 +694,83 @@ class ListRow extends StatelessWidget {
       padding: const EdgeInsets.symmetric(vertical: 8),
       alignment: Alignment.centerLeft,
       decoration: BoxDecoration(
-        border: Border(bottom: BorderSide(color: C.line)),
+        border: LastRow.at(context) ? null : Border(bottom: BorderSide(color: C.line)),
       ),
       child: child,
     ),
   );
+}
+
+/// Rows on one card, with lines between them.
+class Group extends StatelessWidget {
+  const Group(this.rows, {super.key});
+  final List<Widget> rows;
+  @override
+  Widget build(BuildContext context) => Frost(
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [for (final (i, x) in rows.indexed) i == rows.length - 1 ? LastRow(child: x) : x],
+      ),
+    ),
+  );
+}
+
+/// The [ListRow]s inside end a card and need no line under them.
+class LastRow extends InheritedWidget {
+  const LastRow({super.key, required super.child});
+  static bool at(BuildContext context) => context.dependOnInheritedWidgetOfExactType<LastRow>() != null;
+  @override
+  bool updateShouldNotify(LastRow old) => false;
+}
+
+/// One row on a card of its own.
+class CardRow extends StatelessWidget {
+  const CardRow({super.key, required this.child, this.onTap, this.minHeight = 54});
+  final Widget child;
+  final VoidCallback? onTap;
+  final double minHeight;
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(bottom: 8),
+    child: Frost(
+      child: InkWell(
+        onTap: onTap,
+        child: Container(
+          constraints: BoxConstraints(minHeight: minHeight),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+          alignment: Alignment.centerLeft,
+          child: child,
+        ),
+      ),
+    ),
+  );
+}
+
+/// SQL and tables keep a plain background, so every character is easy to read.
+class Solid extends StatelessWidget {
+  const Solid({super.key, required this.child, this.whole = false});
+  final Widget child;
+
+  /// Up to the edges, where there is little room.
+  final bool whole;
+  @override
+  Widget build(BuildContext context) {
+    final r = BorderRadius.circular(whole ? 0 : Glass.round(18, 8));
+    return Container(
+      margin: whole ? EdgeInsets.zero : const EdgeInsets.symmetric(horizontal: 10),
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(color: C.bg, borderRadius: r),
+      foregroundDecoration: whole
+          ? null
+          : BoxDecoration(
+              border: Border.all(color: C.line2),
+              borderRadius: r,
+            ),
+      child: child,
+    );
+  }
 }
 
 class CodeBox extends StatelessWidget {
@@ -672,7 +785,7 @@ class CodeBox extends StatelessWidget {
     decoration: BoxDecoration(
       color: danger ? C.redBg : null,
       border: danger ? null : Border.all(color: C.line2),
-      borderRadius: BorderRadius.circular(8),
+      borderRadius: BorderRadius.circular(Glass.round(14, 8)),
     ),
     child: SingleChildScrollView(
       child: Text(text, style: mono.copyWith(color: danger ? C.redSoft : C.text)),
@@ -685,50 +798,65 @@ Future<T?> openSheet<T>(BuildContext context, String title, List<Widget> Functio
   context: context,
   isScrollControlled: true,
   useSafeArea: true,
-  backgroundColor: C.panel,
-  barrierColor: const Color(0xa608090b),
-  shape: RoundedRectangleBorder(
-    borderRadius: BorderRadius.vertical(top: Radius.circular(12)),
-    side: BorderSide(color: C.line2),
-  ),
+  backgroundColor: Colors.transparent,
+  elevation: 0,
+  // The glass bends what is behind it, so that stays in sight.
+  barrierColor: Glass.on ? const Color(0x5c08090b) : const Color(0xa608090b),
   builder: (_) => StatefulBuilder(
-    builder: (context, set) => Padding(
-      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
-      child: SafeArea(
-        top: false,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 10, 14, 4),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Semantics(
-                      header: true,
-                      child: Text(title, style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w600)),
-                    ),
+    builder: (context, set) => GlassPane(
+      sheet: true,
+      radius: Glass.round(30, 12),
+      blur: 14,
+      tint: C.panel.withValues(alpha: C.now.isDark ? .86 : .84),
+      child: Material(
+        type: MaterialType.transparency,
+        child: Padding(
+          padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+          child: SafeArea(
+            top: false,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Center(
+                  child: Container(
+                    width: 38,
+                    height: 5,
+                    margin: const EdgeInsets.only(top: 9),
+                    decoration: BoxDecoration(color: C.line2, borderRadius: BorderRadius.circular(3)),
                   ),
-                  LinkBtn('Close', () => Navigator.pop(context), size: 15),
-                ],
-              ),
-            ),
-            Flexible(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
-                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: body(context, set)),
-              ),
-            ),
-            if (foot != null)
-              Container(
-                padding: const EdgeInsets.fromLTRB(20, 10, 20, 14),
-                decoration: BoxDecoration(
-                  border: Border(top: BorderSide(color: C.line)),
                 ),
-                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: foot(context, set)),
-              ),
-          ],
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 4, 14, 4),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Semantics(
+                          header: true,
+                          child: Text(title, style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w600)),
+                        ),
+                      ),
+                      LinkBtn('Close', () => Navigator.pop(context), size: 15),
+                    ],
+                  ),
+                ),
+                Flexible(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: body(context, set)),
+                  ),
+                ),
+                if (foot != null)
+                  Container(
+                    padding: const EdgeInsets.fromLTRB(20, 10, 20, 14),
+                    decoration: BoxDecoration(
+                      border: Border(top: BorderSide(color: C.line)),
+                    ),
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: foot(context, set)),
+                  ),
+              ],
+            ),
+          ),
         ),
       ),
     ),
@@ -762,21 +890,22 @@ class TopBar extends StatelessWidget {
   final VoidCallback? onLock, onBack, onSearch, onTitle;
 
   @override
-  Widget build(BuildContext context) => AnnotatedRegion(
-    value: barStyle(dark: true),
-    child: Material(
-      color: envColor(env),
-      child: SafeArea(
-        bottom: false,
+  Widget build(BuildContext context) => SafeArea(
+    bottom: false,
+    child: Padding(
+      padding: EdgeInsets.fromLTRB(10, lowScreen(context) ? 4 : 6, 10, lowScreen(context) ? 2 : 6),
+      child: Frost(
+        color: envColor(env).withValues(alpha: .92),
+        radius: 26,
         child: Padding(
-          padding: EdgeInsets.fromLTRB(onBack == null ? 16 : 4, lowScreen(context) ? 3 : 11, 12, lowScreen(context) ? 3 : 11),
+          padding: EdgeInsets.fromLTRB(onBack == null ? 18 : 4, lowScreen(context) ? 2 : 8, 9, lowScreen(context) ? 2 : 8),
           child: Row(
             children: [
               if (onBack != null)
                 IconButton(
                   onPressed: onBack,
                   tooltip: 'Back',
-                  icon: const Icon(Icons.chevron_left, size: 30, color: Colors.white),
+                  icon: const AppIcon(Ic.back, size: 26, color: Colors.white),
                 ),
               Expanded(
                 child: InkWell(
@@ -804,7 +933,7 @@ class TopBar extends StatelessWidget {
                 IconButton(
                   onPressed: onSearch,
                   tooltip: 'Find anything',
-                  icon: const Icon(Icons.search, size: 24, color: Colors.white),
+                  icon: const AppIcon(Ic.search, size: 24, color: Colors.white),
                 ),
               if (onLock != null)
                 Semantics(
@@ -821,7 +950,7 @@ class TopBar extends StatelessWidget {
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Icon(canEdit ? Icons.lock_open_outlined : Icons.lock_outline, size: 17, color: Colors.white),
+                            AppIcon(Ic.lock, on: canEdit, size: 19, color: Colors.white),
                             const SizedBox(width: 7),
                             Text(
                               canEdit ? 'Can edit' : 'Read only',
@@ -851,14 +980,17 @@ class NoteBar extends StatelessWidget {
       : Positioned(
           left: 16,
           right: 16,
-          bottom: 100,
+          bottom: 104 + MediaQuery.paddingOf(context).bottom,
           child: IgnorePointer(
             child: Semantics(
               liveRegion: true,
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-                decoration: BoxDecoration(color: C.note, borderRadius: BorderRadius.circular(8)),
-                child: Text(note!, style: const TextStyle(fontSize: 14, color: Colors.white)),
+              child: GlassPane(
+                tint: C.note.withValues(alpha: .86),
+                radius: Glass.round(20, 8),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+                  child: Text(note!, style: const TextStyle(fontSize: 14, color: Colors.white)),
+                ),
               ),
             ),
           ),
@@ -876,7 +1008,7 @@ class Letter extends StatelessWidget {
       width: 20,
       height: 20,
       alignment: Alignment.center,
-      decoration: BoxDecoration(color: _tints[kind], borderRadius: BorderRadius.circular(4)),
+      decoration: BoxDecoration(color: _tints[kind], borderRadius: BorderRadius.circular(Glass.round(7, 4))),
       child: Text(
         _letters[kind]!,
         style: mono.copyWith(fontSize: 13, height: 1, fontWeight: FontWeight.w600, color: C.bg),

@@ -22,7 +22,7 @@ void main() {
       await p.tap('Show rows');
       await p.until(() => p.sees("status is paid") && !p.sees('Loading'), 'filtered rows');
       await p.shot('filtered');
-      await t.tap(find.byIcon(Icons.close));
+      await t.tap(find.bySemanticsLabel(RegExp('^Remove filter')));
       await p.until(() => p.sees('250 rows') && !p.sees('about') && !p.sees('Loading'), 'all rows');
 
       await p.tap('Turn on editing');

@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The mark of the app, the same shape as in lib/ui/splash.dart. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:scaleX="0.42"
+        android:scaleY="0.42"
+        android:translateX="30.5"
+        android:translateY="34.7">
+        <path
+            android:pathData="M8,10 L43,45 L8,80"
+            android:strokeWidth="16"
+            android:strokeColor="#82B1FF"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+        <path
+            android:pathData="M59,82 L104,82"
+            android:strokeWidth="16"
+            android:strokeColor="#E6C079"
+            android:strokeLineCap="round" />
+    </group>
+</vector>

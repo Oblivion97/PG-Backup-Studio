@@ -14,6 +14,8 @@ import '../pg/sql.dart';
 import '../pg/wire.dart';
 import 'editor.dart';
 import 'grid.dart';
+import 'glass.dart';
+import 'icons.dart';
 import 'kit.dart';
 import 'row_fields.dart';
 import 'settings.dart';
@@ -48,64 +50,71 @@ class _QueryPageState extends State<QueryPage> {
   @override
   Widget build(BuildContext context) {
     final t = app.tab, low = lowScreen(context), tight = app.typing && roomAboveKeyboard(context) < 480;
-    return Column(
-      children: [
-        // On its side a phone has little height, so the tabs and the buttons share one row.
-        if (!low && !tight)
-          _tabs()
-        else if (!app.typing)
-          Row(
-            children: [
-              Expanded(child: _tabs()),
-              _actions(t, low: true),
-            ],
-          ),
-        Expanded(
-          key: const ValueKey('work'),
-          child: t.showResults ? _results(t) : SqlEditor(key: ObjectKey(t), controller: t.text, focus: focus),
-        ),
-        if (app.pending && !app.typing)
-          Container(
-            color: C.txBg,
-            padding: EdgeInsets.symmetric(horizontal: 12, vertical: low ? 4 : 10),
-            child: Row(
+    return Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.paddingOf(context).bottom),
+      child: Column(
+        children: [
+          // On its side a phone has little height, so the tabs and the buttons share one row.
+          if (!low && !tight)
+            _tabs()
+          else if (!app.typing)
+            Row(
               children: [
-                Expanded(child: Btn('Undo changes', app.running ? null : app.undo, color: C.bg)),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Btn('Commit', app.running ? null : app.commit, color: C.commit, textColor: Colors.white),
-                ),
+                Expanded(child: _tabs()),
+                _actions(t, low: true),
               ],
             ),
+          Expanded(
+            key: const ValueKey('work'),
+            child: t.showResults
+                ? _results(t)
+                : Solid(
+                    whole: tight || low,
+                    child: SqlEditor(key: ObjectKey(t), controller: t.text, focus: focus),
+                  ),
           ),
-        if (app.typing) ListenableBuilder(listenable: t.text, builder: (_, _) => _typingPanel(t)) else if (!low) _actions(t),
-      ],
+          if (app.pending && !app.typing)
+            Container(
+              decoration: BoxDecoration(color: C.txBg, borderRadius: BorderRadius.circular(low ? 0 : Glass.round(24, 0))),
+              margin: low ? EdgeInsets.zero : const EdgeInsets.fromLTRB(10, 8, 10, 0),
+              padding: EdgeInsets.symmetric(horizontal: 10, vertical: low ? 4 : 8),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Btn('Undo changes', app.running ? null : app.undo, color: C.bg, icon: Ic.undo),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Btn('Commit', app.running ? null : app.commit, color: C.commit, textColor: Colors.white, icon: Ic.check),
+                  ),
+                ],
+              ),
+            ),
+          if (app.typing) ListenableBuilder(listenable: t.text, builder: (_, _) => _typingPanel(t)) else if (!low) _actions(t),
+        ],
+      ),
     );
   }
 
-  Widget _tabs() => Container(
+  Widget _tabs() => SizedBox(
     height: 46,
-    decoration: BoxDecoration(
-      color: C.panel,
-      border: Border(bottom: BorderSide(color: C.line)),
-    ),
     child: ListView(
       scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.symmetric(horizontal: 10),
       children: [
         for (final (i, t) in app.tabs.indexed)
           Semantics(
             selected: i == app.tabIndex,
             button: true,
             child: InkWell(
+              borderRadius: BorderRadius.circular(Glass.round(19, 8)),
               onTap: () => i == app.tabIndex ? _tabMenu(i) : app.update(() => app.tabIndex = i),
               onLongPress: () => _tabMenu(i),
               child: Container(
                 constraints: const BoxConstraints(maxWidth: 200),
                 padding: const EdgeInsets.symmetric(horizontal: 16),
-                decoration: BoxDecoration(
-                  color: i == app.tabIndex ? C.bg : null,
-                  border: Border(bottom: BorderSide(width: 2, color: i == app.tabIndex ? C.link : Colors.transparent)),
-                ),
+                margin: const EdgeInsets.symmetric(vertical: 4),
+                decoration: BoxDecoration(color: i == app.tabIndex ? C.button : null, borderRadius: BorderRadius.circular(Glass.round(19, 8))),
                 child: Center(
                   widthFactor: 1,
                   child: Text(
@@ -124,7 +133,7 @@ class _QueryPageState extends State<QueryPage> {
             app.tabs.add(QueryTab('Query ${app.tabs.length + 1}', ''));
             app.tabIndex = app.tabs.length - 1;
           }),
-          icon: Icon(Icons.add, color: C.dim, size: 22),
+          icon: const AppIcon(Ic.add),
         ),
       ],
     ),
@@ -159,19 +168,14 @@ class _QueryPageState extends State<QueryPage> {
   Widget _actions(QueryTab t, {bool low = false}) => Container(
     width: low ? 260 : null,
     padding: low ? const EdgeInsets.fromLTRB(8, 0, 8, 0) : const EdgeInsets.fromLTRB(12, 10, 12, 10),
-    decoration: low
-        ? null
-        : BoxDecoration(
-            border: Border(top: BorderSide(color: C.line)),
-          ),
     child: Row(
       children: [
-        Btn('Tools', () => openTools(context, app), height: low ? 44 : 52),
+        Btn('Tools', () => openTools(context, app), height: low ? 44 : 52, icon: Ic.tools),
         const SizedBox(width: 8),
         Expanded(
           child: app.running
-              ? Btn('Cancel', app.cancel, color: C.red, textColor: Colors.white, height: low ? 44 : 52, size: 17)
-              : Btn.main(t.showResults ? 'Run again' : 'Run', () => runQuery(context, app), height: low ? 44 : 52, size: 17),
+              ? Btn('Cancel', app.cancel, icon: Ic.stop, color: C.red, textColor: Colors.white, height: low ? 44 : 52, size: 17)
+              : Btn.main(t.showResults ? 'Run again' : 'Run', () => runQuery(context, app), height: low ? 44 : 52, size: 17, icon: Ic.play),
         ),
       ],
     ),
@@ -223,7 +227,7 @@ class _QueryPageState extends State<QueryPage> {
     if (room < 480) {
       return TextFieldTapRegion(
         child: Container(
-          color: C.panel,
+          color: Glass.on ? null : C.panel,
           padding: const EdgeInsets.only(top: 6),
           child: Row(
             children: [
@@ -238,7 +242,7 @@ class _QueryPageState extends State<QueryPage> {
     }
     return TextFieldTapRegion(
       child: Container(
-        color: C.panel,
+        color: Glass.on ? null : C.panel,
         padding: const EdgeInsets.only(top: 6, bottom: 8),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -247,10 +251,10 @@ class _QueryPageState extends State<QueryPage> {
               Container(
                 margin: const EdgeInsets.fromLTRB(8, 0, 8, 6),
                 clipBehavior: Clip.antiAlias,
-                decoration: BoxDecoration(color: C.ideaBg, borderRadius: BorderRadius.circular(8)),
+                decoration: BoxDecoration(color: C.ideaBg, borderRadius: BorderRadius.circular(Glass.round(14, 8))),
                 foregroundDecoration: BoxDecoration(
                   border: Border.all(color: C.line2),
-                  borderRadius: BorderRadius.circular(8),
+                  borderRadius: BorderRadius.circular(Glass.round(14, 8)),
                 ),
                 child: Column(
                   children: [
@@ -286,7 +290,7 @@ class _QueryPageState extends State<QueryPage> {
                 children: [
                   SizedBox(width: 96, child: Btn('Done', focus.unfocus, height: 46)),
                   const SizedBox(width: 8),
-                  Expanded(child: Btn.main('Run', run, height: 46)),
+                  Expanded(child: Btn.main('Run', run, height: 46, icon: Ic.play)),
                 ],
               ),
             ),
@@ -508,51 +512,55 @@ class _QueryPageState extends State<QueryPage> {
             children: [
               Segments(const ['Table', 'Chart'], t.chart ? 1 : 0, (i) => app.update(() => t.chart = i == 1)),
               const SizedBox(width: 10),
-              Expanded(child: Text('${r.truncated ? 'First ' : ''}${count(r.rows.length)}, ${digits(cur.ms)} ms', style: dim14)),
+              Expanded(
+                child: Text('${r.truncated ? 'First ' : ''}${count(r.rows.length)}, ${digits(cur.ms)} ms', maxLines: 2, overflow: TextOverflow.ellipsis, style: dim14),
+              ),
               if (lowScreen(context)) LinkBtn('Edit SQL', () => app.update(() => t.showResults = false)),
-              LinkBtn('Share', () => openShare(context, app, t)),
+              LinkBtn('Share', () => openShare(context, app, t), icon: Ic.share),
             ],
           ),
         ),
-        Divider(height: 1, color: C.line),
         Expanded(
-          child: t.chart
-              ? ResultChart(result: r, order: order, column: t.chartColumn, onColumn: (i) => app.update(() => t.chartColumn = i))
-              : DataGrid(
-                  key: ObjectKey(r),
-                  heads: [for (final c in r.columns) c.name],
-                  right: [for (final c in r.columns) c.isNumber],
-                  rows: order.length,
-                  cell: (row, col) => GridCell(r.rows[order[row]][col], color: col == 0 ? C.link : C.text, strong: col == 0),
-                  arrow: (c) => c != t.sort ? '' : (t.desc ? ' ↓' : ' ↑'),
-                  onHead: (c) => app.update(() {
-                    // Highest first, then lowest first, then the server's order.
-                    if (t.sort != c) {
-                      t.desc = r.columns[c].isNumber;
-                      t.sort = c;
-                    } else if (t.desc == r.columns[c].isNumber) {
-                      t.desc = !t.desc;
-                    } else {
-                      t.sort = null;
-                    }
-                  }),
-                  onRow: (i) => _openRow(t, order, i),
-                  footer: order.isEmpty
-                      ? Padding(
-                          padding: EdgeInsets.all(28),
-                          child: Text(
-                            'No rows match.',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(color: C.dim),
-                          ),
-                        )
-                      : r.truncated
-                      ? Padding(
-                          padding: const EdgeInsets.all(16),
-                          child: Text('There are more rows. Change the row limit in Settings to see up to 10,000.', style: dim14),
-                        )
-                      : null,
-                ),
+          child: Solid(
+            whole: lowScreen(context),
+            child: t.chart
+                ? ResultChart(result: r, order: order, column: t.chartColumn, onColumn: (i) => app.update(() => t.chartColumn = i))
+                : DataGrid(
+                    key: ObjectKey(r),
+                    heads: [for (final c in r.columns) c.name],
+                    right: [for (final c in r.columns) c.isNumber],
+                    rows: order.length,
+                    cell: (row, col) => GridCell(r.rows[order[row]][col], color: col == 0 ? C.link : C.text, strong: col == 0),
+                    arrow: (c) => c != t.sort ? '' : (t.desc ? ' ↓' : ' ↑'),
+                    onHead: (c) => app.update(() {
+                      // Highest first, then lowest first, then the server's order.
+                      if (t.sort != c) {
+                        t.desc = r.columns[c].isNumber;
+                        t.sort = c;
+                      } else if (t.desc == r.columns[c].isNumber) {
+                        t.desc = !t.desc;
+                      } else {
+                        t.sort = null;
+                      }
+                    }),
+                    onRow: (i) => _openRow(t, order, i),
+                    footer: order.isEmpty
+                        ? Padding(
+                            padding: EdgeInsets.all(28),
+                            child: Text(
+                              'No rows match.',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(color: C.dim),
+                            ),
+                          )
+                        : r.truncated
+                        ? Padding(
+                            padding: const EdgeInsets.all(16),
+                            child: Text('There are more rows. Change the row limit in Settings to see up to 10,000.', style: dim14),
+                          )
+                        : null,
+                  ),
+          ),
         ),
       ],
     );
@@ -731,13 +739,16 @@ class _Key extends StatelessWidget {
   final VoidCallback onTap;
   final Widget child;
   @override
-  Widget build(BuildContext context) => Material(
-    color: C.button,
-    borderRadius: BorderRadius.circular(8),
-    clipBehavior: Clip.antiAlias,
-    child: InkWell(
-      onTap: onTap,
-      child: Container(constraints: const BoxConstraints(minWidth: 42), padding: const EdgeInsets.symmetric(horizontal: 10), alignment: Alignment.center, child: child),
+  Widget build(BuildContext context) => CustomPaint(
+    foregroundPainter: Glass.on ? Shine(BorderRadius.circular(14), C.now.isDark, strength: .6) : null,
+    child: Material(
+      color: C.button,
+      borderRadius: BorderRadius.circular(Glass.round(14, 8)),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Container(constraints: const BoxConstraints(minWidth: 42), padding: const EdgeInsets.symmetric(horizontal: 10), alignment: Alignment.center, child: child),
+      ),
     ),
   );
 }
@@ -818,7 +829,7 @@ Future<bool> _guard(BuildContext context, AppState app, String sql, List<String>
 void openShare(BuildContext context, AppState app, QueryTab t) {
   final r = t.current!.result!, rows = [for (final i in sortRows(r, t.sort, t.desc)) r.rows[i]];
   final name = t.title.replaceAll(RegExp(r'[^\w-]+'), '_');
-  Widget row(String label, Future<void> Function() go, String done) => ListRow(
+  Widget row(Ic icon, String label, Future<void> Function() go, String done) => ListRow(
     onTap: () async {
       Navigator.pop(context);
       try {
@@ -828,17 +839,24 @@ void openShare(BuildContext context, AppState app, QueryTab t) {
         app.say('Sharing did not work: $e');
       }
     },
-    child: Text(label, style: const TextStyle(fontWeight: FontWeight.w500)),
+    child: Row(
+      children: [
+        IconTile(icon),
+        Expanded(
+          child: Text(label, style: const TextStyle(fontWeight: FontWeight.w500)),
+        ),
+      ],
+    ),
   );
   openSheet<void>(
     context,
     'Share ${count(rows.length)}',
     (_, _) => [
       if (r.truncated) Text('Only the rows shown here are shared, not the whole result.', style: dim14),
-      row('CSV file', () => app.store.native.share('$name.csv', 'text/csv', toCsv(r.columns, rows)), ''),
-      row('JSON file', () => app.store.native.share('$name.json', 'application/json', toJsonText(r.columns, rows)), ''),
-      row('Copy as CSV', () => Clipboard.setData(ClipboardData(text: toCsv(r.columns, rows))), 'Copied as CSV'),
-      row('Copy the SQL', () => Clipboard.setData(ClipboardData(text: t.text.text)), 'SQL copied'),
+      row(Ic.share, 'CSV file', () => app.store.native.share('$name.csv', 'text/csv', toCsv(r.columns, rows)), ''),
+      row(Ic.share, 'JSON file', () => app.store.native.share('$name.json', 'application/json', toJsonText(r.columns, rows)), ''),
+      row(Ic.copy, 'Copy as CSV', () => Clipboard.setData(ClipboardData(text: toCsv(r.columns, rows))), 'Copied as CSV'),
+      row(Ic.copy, 'Copy the SQL', () => Clipboard.setData(ClipboardData(text: t.text.text)), 'SQL copied'),
     ],
   );
 }
@@ -859,10 +877,11 @@ void openTools(BuildContext context, AppState app) {
     }
 
     return [
-      SettingRow('Save this query', '', () => close(() => _save(context, app))),
-      SettingRow('Explain plan', '', () => close(() => app.explain(analyze: false))),
-      SettingRow('Explain and time it', '', () => close(() => app.explain(analyze: true))),
+      SettingRow(icon: Ic.saved, 'Save this query', '', () => close(() => _save(context, app))),
+      SettingRow(icon: Ic.plan, 'Explain plan', '', () => close(() => app.explain(analyze: false))),
+      SettingRow(icon: Ic.clock, 'Explain and time it', '', () => close(() => app.explain(analyze: true))),
       SettingRow(
+        icon: Ic.text,
         'Format SQL',
         '',
         () => close(
@@ -873,10 +892,10 @@ void openTools(BuildContext context, AppState app) {
           }),
         ),
       ),
-      SettingRow('Suggest queries while typing', s.ideas ? 'On' : 'Off', () => change(() => s.ideas = !s.ideas)),
-      SettingRow('Row limit', count(s.rowLimit), () => change(() => s.rowLimit = next(rowLimits, s.rowLimit))),
-      SettingRow('Stop queries after', timeLabel(s.timeoutS), () => change(() => s.timeoutS = next(timeLimits, s.timeoutS))),
-      SettingRow('All settings', '', () => close(() => app.update(() => app.nav = Nav.settings))),
+      SettingRow(icon: Ic.idea, 'Suggest queries while typing', s.ideas ? 'On' : 'Off', () => change(() => s.ideas = !s.ideas)),
+      SettingRow(icon: Ic.lines, 'Row limit', count(s.rowLimit), () => change(() => s.rowLimit = next(rowLimits, s.rowLimit))),
+      SettingRow(icon: Ic.stop, 'Stop queries after', timeLabel(s.timeoutS), () => change(() => s.timeoutS = next(timeLimits, s.timeoutS))),
+      SettingRow(icon: Ic.settings, 'All settings', '', () => close(() => app.update(() => app.nav = Nav.settings))),
     ];
   });
 }
@@ -935,6 +954,15 @@ void openSearch(BuildContext context, AppState app) {
           onTap: () => close(go),
           child: Row(
             children: [
+              IconTile(switch (where) {
+                'Table' => Ic.tables,
+                'View' => Ic.view,
+                'Column' => Ic.rows,
+                'Saved query' => Ic.saved,
+                'History' => Ic.history,
+                'Action' => Ic.chevron,
+                _ => Ic.servers,
+              }),
               Expanded(
                 child: Text(name, maxLines: 2, overflow: TextOverflow.ellipsis, style: mono),
               ),

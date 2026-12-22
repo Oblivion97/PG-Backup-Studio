@@ -3,6 +3,7 @@ library;
 
 import 'package:flutter/material.dart';
 
+import 'glass.dart';
 import 'kit.dart';
 
 const appName = 'PG Studio Mobile', author = 'H. M Mahmudul Hasan';
@@ -20,8 +21,7 @@ class SplashScreen extends StatelessWidget {
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: onSkip,
-        child: ColoredBox(
-          color: look.bg,
+        child: NightSky(
           child: SizedBox.expand(
             child: SafeArea(
               child: Padding(
@@ -34,7 +34,14 @@ class SplashScreen extends StatelessWidget {
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        CustomPaint(size: const Size(112, 92), painter: _Mark(look.link, look.amber)),
+                        CustomPaint(
+                          foregroundPainter: Glass.on ? const Shine(BorderRadius.all(Radius.circular(48)), true) : null,
+                          child: Container(
+                            padding: const EdgeInsets.fromLTRB(42, 46, 38, 46),
+                            decoration: BoxDecoration(color: Glass.on ? const Color(0x1affffff) : null, borderRadius: BorderRadius.circular(48)),
+                            child: CustomPaint(size: const Size(112, 92), painter: _Mark(look.link, look.amber)),
+                          ),
+                        ),
                         const SizedBox(height: 28),
                         const Text(appName, style: TextStyle(fontSize: 28, fontWeight: FontWeight.w600)),
                         const SizedBox(height: 10),

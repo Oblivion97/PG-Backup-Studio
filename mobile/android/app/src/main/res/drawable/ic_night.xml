@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The night sky of the app, behind the mark in the launcher icon. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android">
+    <gradient
+        android:angle="315"
+        android:centerColor="#1C1E22"
+        android:endColor="#174A48"
+        android:startColor="#2B3172" />
+</shape>

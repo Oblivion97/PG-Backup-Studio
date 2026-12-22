@@ -7,6 +7,8 @@ import 'package:flutter/services.dart';
 import '../app.dart';
 import '../core/store.dart';
 import '../core/vpn.dart';
+import 'glass.dart';
+import 'icons.dart';
 import 'kit.dart';
 import 'settings.dart' show appVersion;
 
@@ -22,45 +24,41 @@ class NetworkPage extends StatelessWidget {
     builder: (context, _) {
       final v = app.vpn, on = v.phase == VpnPhase.on;
       return Scaffold(
-        body: SafeArea(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Expanded(
-                child: ListView(
-                  padding: const EdgeInsets.fromLTRB(16, 24, 16, 16),
-                  children: [
-                    const Text('Connect to a network', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w600)),
-                    const SizedBox(height: 6),
-                    Text(
-                      'Use a VPN if your databases are inside a private network. ${(on ? v.wholePhone : app.store.vpnWholePhone) ? 'The whole phone uses it.' : 'Only this app uses it.'}',
-                      style: TextStyle(color: C.dim),
-                    ),
-                    const SizedBox(height: 12),
-                    for (final p in app.store.vpns) _VpnCard(app, p),
-                    const SizedBox(height: 12),
-                    Btn.soft('Add VPN', () => openVpn(context, app, null)),
-                    const SizedBox(height: 14),
-                    ErrorLine(v.error),
-                    if (v.error != null && v.details != null) SelectableText('The gateway said: ${v.details}', style: dim14),
-                    if (v.phase != VpnPhase.connecting && v.steps.isNotEmpty) Align(alignment: Alignment.centerLeft, child: LinkBtn('Show the steps', () => _showSteps(context, app))),
-                    if (on && v.note != null)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 10),
-                        child: Text(v.note!, style: TextStyle(fontSize: 14, color: C.amber)),
+        body: Aurora(
+          child: SafeArea(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(
+                  child: ListView(
+                    padding: const EdgeInsets.fromLTRB(16, 24, 16, 16),
+                    children: [
+                      const Text('Connect to a network', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w600)),
+                      const SizedBox(height: 6),
+                      Text(
+                        'Use a VPN if your databases are inside a private network. ${(on ? v.wholePhone : app.store.vpnWholePhone) ? 'The whole phone uses it.' : 'Only this app uses it.'}',
+                        style: TextStyle(color: C.dim),
                       ),
-                    Text('Another type of VPN? Connect it in its own app, then come back here.', style: dim14),
-                  ],
+                      const SizedBox(height: 12),
+                      for (final p in app.store.vpns) _VpnCard(app, p),
+                      const SizedBox(height: 12),
+                      Btn.soft('Add VPN', () => openVpn(context, app, null), icon: Ic.add),
+                      const SizedBox(height: 14),
+                      ErrorLine(v.error),
+                      if (v.error != null && v.details != null) SelectableText('The gateway said: ${v.details}', style: dim14),
+                      if (v.phase != VpnPhase.connecting && v.steps.isNotEmpty) Align(alignment: Alignment.centerLeft, child: LinkBtn('Show the steps', () => _showSteps(context, app))),
+                      if (on && v.note != null)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 10),
+                          child: Text(v.note!, style: TextStyle(fontSize: 14, color: C.amber)),
+                        ),
+                      Text('Another type of VPN? Connect it in its own app, then come back here.', style: dim14),
+                    ],
+                  ),
                 ),
-              ),
-              Container(
-                padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
-                decoration: BoxDecoration(
-                  border: Border(top: BorderSide(color: C.line)),
-                ),
-                child: Btn.main(button, onDone),
-              ),
-            ],
+                Container(padding: const EdgeInsets.fromLTRB(16, 10, 16, 12), child: Btn.main(button, onDone)),
+              ],
+            ),
           ),
         ),
       );
@@ -76,11 +74,12 @@ class _VpnCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final v = app.vpn, mine = v.active?.id == p.id, on = mine && v.phase == VpnPhase.on, busy = mine && v.phase == VpnPhase.connecting;
-    return ListRow(
+    return CardRow(
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 4),
         child: Row(
           children: [
+            IconTile(Ic.shield, color: on ? C.green : null),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -94,7 +93,7 @@ class _VpnCard extends StatelessWidget {
             IconButton(
               tooltip: 'Change ${p.name}',
               onPressed: mine ? null : () => openVpn(context, app, p),
-              icon: Icon(Icons.edit_outlined, size: 20, color: mine ? C.faint : C.dim),
+              icon: AppIcon(Ic.edit, color: mine ? C.faint : C.dim),
             ),
             on
                 ? Btn('Disconnect', () => _leave(context))
@@ -277,12 +276,7 @@ void openVpn(BuildContext context, AppState app, VpnProfile? old) {
                   },
                 ),
               ),
-              if (hosts.length > 1)
-                IconButton(
-                  tooltip: 'Remove server ${i + 1}',
-                  onPressed: () => set(() => hosts.removeAt(i)),
-                  icon: Icon(Icons.close, size: 20, color: C.dim),
-                ),
+              if (hosts.length > 1) IconButton(tooltip: 'Remove server ${i + 1}', onPressed: () => set(() => hosts.removeAt(i)), icon: const AppIcon(Ic.close)),
             ],
           ),
           const SizedBox(height: 10),
