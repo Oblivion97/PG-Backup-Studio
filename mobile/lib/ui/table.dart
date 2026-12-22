@@ -24,7 +24,6 @@ void openNewTable(BuildContext context, AppState app) {
 }
 
 const _types = ['text', 'integer', 'bigint', 'numeric', 'boolean', 'date', 'timestamptz', 'uuid', 'jsonb'];
-const _page = 100;
 
 class TablePage extends StatefulWidget {
   const TablePage(this.app, {super.key, this.table, this.structure = false});
@@ -46,6 +45,7 @@ class _TablePageState extends State<TablePage> {
   bool sortDesc = false, loading = false, more = false, applying = false;
   int? total;
   int _load = 0;
+  int get _page => app.store.pageSize;
 
   @override
   void initState() {
@@ -223,20 +223,20 @@ class _TablePageState extends State<TablePage> {
     final add = Btn.soft(onRows ? 'Add row' : 'Add column', onRows ? () => _openRow(null) : () => _openColumn(null), height: 54, size: 16);
     return Container(
       padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-      decoration: const BoxDecoration(
+      decoration: BoxDecoration(
         border: Border(top: BorderSide(color: C.line)),
       ),
       child: SafeArea(
         top: false,
         child: isView
-            ? const Text('A view shows data from other tables. It cannot be edited here.', style: dim14)
+            ? Text('A view shows data from other tables. It cannot be edited here.', style: dim14)
             : !canEdit
             ? SizedBox(width: double.infinity, child: Btn.soft('Turn on editing', app.unlock, height: 54, size: 17))
             : Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   if (onRows && !draft.hasKey)
-                    const Padding(
+                    Padding(
                       padding: EdgeInsets.only(bottom: 8),
                       child: Text('This table has no primary key, so its rows cannot be changed one by one. You can still add rows.', style: dim14),
                     ),
@@ -293,7 +293,7 @@ class _TablePageState extends State<TablePage> {
                         child: Container(
                           constraints: const BoxConstraints(minHeight: 44),
                           padding: const EdgeInsets.symmetric(horizontal: 14),
-                          child: const Row(
+                          child: Row(
                             children: [
                               Icon(Icons.filter_list, size: 18, color: C.softText),
                               SizedBox(width: 8),
@@ -325,7 +325,7 @@ class _TablePageState extends State<TablePage> {
                                 children: [
                                   Text(f.label, style: const TextStyle(fontSize: 14)),
                                   const SizedBox(width: 8),
-                                  const Icon(Icons.close, size: 16, color: C.dim),
+                                  Icon(Icons.close, size: 16, color: C.dim),
                                 ],
                               ),
                             ),
@@ -348,7 +348,7 @@ class _TablePageState extends State<TablePage> {
             const SizedBox(width: 6),
           ],
         ),
-        const Divider(height: 1, color: C.line),
+        Divider(height: 1, color: C.line),
         Expanded(
           child: loadError != null
               ? Center(
@@ -360,7 +360,7 @@ class _TablePageState extends State<TablePage> {
                         Text(
                           loadError!,
                           textAlign: TextAlign.center,
-                          style: const TextStyle(color: C.error),
+                          style: TextStyle(color: C.error),
                         ),
                         LinkBtn('Try again', _reload),
                       ],
@@ -368,7 +368,7 @@ class _TablePageState extends State<TablePage> {
                   ),
                 )
               : loading && rows.isEmpty
-              ? const Center(
+              ? Center(
                   child: Text('Loading…', style: TextStyle(color: C.dim)),
                 )
               : DataGrid(
@@ -433,7 +433,7 @@ class _TablePageState extends State<TablePage> {
                           child: Text(
                             filters.isNotEmpty ? 'No rows match. Remove a filter to see more.' : 'No rows yet.',
                             textAlign: TextAlign.center,
-                            style: const TextStyle(color: C.dim),
+                            style: TextStyle(color: C.dim),
                           ),
                         )
                       : more
@@ -493,7 +493,7 @@ class _TablePageState extends State<TablePage> {
                 : c.orig == null && !draft.isNew
                 ? tag('New', C.green, C.greenBg)
                 : c.changed
-                ? tag('Changed', const Color(0xfff2d594), C.amberBg)
+                ? tag('Changed', C.changed, C.amberBg)
                 : c.pk
                 ? tag('Primary key', C.text, C.button)
                 : null,
@@ -807,10 +807,10 @@ class _TablePageState extends State<TablePage> {
       context,
       'New index',
       (context, set) => [
-        const Text('The order you tick the columns is their order in the index.', style: dim14),
+        Text('The order you tick the columns is their order in the index.', style: dim14),
         for (final c in draft.live)
           Tick(picked.contains(c.id) ? '${c.name}  (${picked.indexOf(c.id) + 1})' : c.name, picked.contains(c.id), (v) => set(() => v ? picked.add(c.id) : picked.remove(c.id))),
-        const Divider(color: C.line),
+        Divider(color: C.line),
         Tick('No duplicate values (unique)', unique, (v) => set(() => unique = v)),
       ],
       foot: (context, set) => [
@@ -852,11 +852,11 @@ class _TablePageState extends State<TablePage> {
       (context, set) {
         final list = draft.changes(), danger = list.any((c) => c.danger);
         return [
-          const Text('Runs as one transaction. If any line fails, nothing changes.', style: dim14),
+          Text('Runs as one transaction. If any line fails, nothing changes.', style: dim14),
           for (final c in list)
             Container(
               padding: const EdgeInsets.only(top: 6, bottom: 12),
-              decoration: const BoxDecoration(
+              decoration: BoxDecoration(
                 border: Border(bottom: BorderSide(color: C.line)),
               ),
               child: Column(

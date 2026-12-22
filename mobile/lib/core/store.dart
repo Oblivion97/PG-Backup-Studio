@@ -20,6 +20,17 @@ class Native {
   /// Null removes it.
   Future<void> writeSecret(String key, String? value) => _channel.invokeMethod('writeSecret', {'key': key, 'value': value});
 
+  /// The app lock and the hidden screen exist only on Android so far.
+  bool get canProtect => Platform.isAndroid;
+
+  Future<bool> hasScreenLock() async => (await _channel.invokeMethod<bool>('hasScreenLock'))!;
+
+  /// The phone's own fingerprint or PIN question; false when it was cancelled.
+  Future<bool> confirmOwner(String title) async => (await _channel.invokeMethod<bool>('confirmOwner', {'title': title}))!;
+
+  /// No screenshots, and nothing to see in the list of recent apps.
+  Future<void> hideScreen(bool on) => _channel.invokeMethod('hideScreen', {'on': on});
+
   /// Opens the share sheet with a file of this content.
   Future<void> share(String name, String mime, String content) => _channel.invokeMethod('share', {'name': name, 'mime': mime, 'content': content});
 }
@@ -30,6 +41,16 @@ enum Env {
   development('Development');
 
   const Env(this.label);
+  final String label;
+}
+
+enum Look {
+  system('System'),
+  light('Light'),
+  dark('Dark'),
+  black('Black');
+
+  const Look(this.label);
   final String label;
 }
 
@@ -118,8 +139,9 @@ class Store {
   final List<Server> servers = [];
   final List<SavedQuery> saved = [];
   final List<HistoryItem> history = [];
-  int rowLimit = 1000, timeoutS = 30;
-  bool ideas = true;
+  int rowLimit = 1000, timeoutS = 30, pageSize = 100, editMinutes = 10, textSize = 14;
+  bool ideas = true, keepHistory = true, compact = false, reopen = false, appLock = false, hideScreen = false;
+  Look look = Look.dark;
   String? lastServer;
   Future<void> _writing = Future.value();
 
@@ -145,7 +167,16 @@ class Store {
     history.addAll([for (final x in j['history'] as List? ?? []) HistoryItem(x['sql'] as String, DateTime.parse(x['at'] as String), x['ms'] as int, x['ok'] as bool)]);
     rowLimit = j['rowLimit'] as int? ?? rowLimit;
     timeoutS = j['timeoutS'] as int? ?? timeoutS;
-    ideas = j['ideas'] as bool? ?? true;
+    pageSize = j['pageSize'] as int? ?? pageSize;
+    editMinutes = j['editMinutes'] as int? ?? editMinutes;
+    textSize = j['textSize'] as int? ?? textSize;
+    ideas = j['ideas'] as bool? ?? ideas;
+    keepHistory = j['keepHistory'] as bool? ?? keepHistory;
+    compact = j['compact'] as bool? ?? compact;
+    reopen = j['reopen'] as bool? ?? reopen;
+    appLock = j['appLock'] as bool? ?? appLock;
+    hideScreen = j['hideScreen'] as bool? ?? hideScreen;
+    look = Look.values.asNameMap()[j['look']] ?? look;
     lastServer = j['lastServer'] as String?;
   }
 
@@ -161,7 +192,16 @@ class Store {
       ],
       'rowLimit': rowLimit,
       'timeoutS': timeoutS,
+      'pageSize': pageSize,
+      'editMinutes': editMinutes,
+      'textSize': textSize,
       'ideas': ideas,
+      'keepHistory': keepHistory,
+      'compact': compact,
+      'reopen': reopen,
+      'appLock': appLock,
+      'hideScreen': hideScreen,
+      'look': look.name,
       'lastServer': lastServer,
     });
     return _writing = _writing.catchError((_) {}).then((_) async {
@@ -172,12 +212,19 @@ class Store {
   }
 
   void remember(HistoryItem h) {
+    if (!keepHistory) return;
     // Statements that set a password are not kept.
     if (RegExp(r'\bPASSWORD\b', caseSensitive: false).hasMatch(h.sql)) return;
     history.removeWhere((x) => x.sql == h.sql);
     history.insert(0, h);
     if (history.length > maxHistory) history.length = maxHistory;
     save();
+  }
+
+  Future<void> forgetPasswords() async {
+    for (final s in servers) {
+      await native.writeSecret('server.${s.id}', null);
+    }
   }
 
   Future<String?> password(Server s) => native.readSecret('server.${s.id}');

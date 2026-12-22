@@ -2,67 +2,328 @@
 library;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../core/store.dart';
 
-abstract final class C {
-  static const bg = Color(0xff1c1e22),
-      panel = Color(0xff262930),
-      line = Color(0xff363a42),
-      line2 =
-          Color(0xff454a55), //
-      button = Color(0xff343942),
-      picked = Color(0xff4a505c),
-      text = Color(0xffdfe2e7),
-      dim = Color(0xffa9afba),
-      faint = Color(0xff949ba7),
-      link = Color(0xff82b3fa),
-      blue = Color(0xff2d6bdb),
-      soft = Color(0xff273b5e),
-      softText = Color(0xffb4d0fc),
-      field = Color(0xff626975),
-      redBg = Color(0xff4b282b),
-      redText = Color(0xfff5a3a3),
-      redSoft = Color(0xfff7bcbc),
-      red = Color(0xffb2383d),
-      error = Color(0xfff59a9a),
-      greenBg = Color(0xff21402d),
-      green = Color(0xff8bd3a0),
-      amberBg = Color(0xff51431c),
-      amber = Color(0xffe8c274),
-      txBg = Color(0xff3b3321),
-      commit = Color(0xff8a5a14),
-      idea = Color(0xff2b4470),
-      ideaBg = Color(0xff2f333a),
-      current = Color(0xff282c33),
-      keyword = Color(0xffdd9a72),
-      string = Color(0xff85bd85),
-      number = Color(0xff5cbcc8),
-      function = Color(0xff78b5f7),
-      column = Color(0xffc9a4e6);
+/// The colours of one theme.
+class Palette {
+  const Palette({
+    required this.isDark,
+    required this.bg,
+    required this.panel,
+    required this.line,
+    required this.line2,
+    required this.button,
+    required this.picked,
+    required this.text,
+    required this.dim,
+    required this.faint,
+    required this.link,
+    required this.blue,
+    required this.soft,
+    required this.softText,
+    required this.field,
+    required this.redBg,
+    required this.redText,
+    required this.redSoft,
+    required this.red,
+    required this.error,
+    required this.greenBg,
+    required this.green,
+    required this.amberBg,
+    required this.amber,
+    required this.txBg,
+    required this.commit,
+    required this.idea,
+    required this.ideaBg,
+    required this.current,
+    required this.keyword,
+    required this.string,
+    required this.number,
+    required this.function,
+    required this.column,
+    required this.production,
+    required this.staging,
+    required this.development,
+    required this.ideaLabel,
+    required this.changed,
+    required this.note,
+  });
+  final bool isDark;
+  final Color bg,
+      panel,
+      line,
+      line2,
+      button,
+      picked,
+      text,
+      dim,
+      faint,
+      link,
+      blue,
+      soft,
+      softText,
+      field,
+      redBg,
+      redText,
+      redSoft,
+      red,
+      error,
+      greenBg,
+      green,
+      amberBg,
+      amber,
+      txBg,
+      commit,
+      idea,
+      ideaBg,
+      current,
+      keyword,
+      string,
+      number,
+      function,
+      column,
+      production,
+      staging,
+      development,
+      ideaLabel,
+      changed,
+      note;
+
+  static const dark = Palette(
+    isDark: true,
+    bg: Color(0xff1c1e22),
+    panel: Color(0xff262930),
+    line: Color(0xff363a42),
+    line2: Color(0xff454a55),
+    button: Color(0xff343942),
+    picked: Color(0xff4a505c),
+    text: Color(0xffdfe2e7),
+    dim: Color(0xffa9afba),
+    faint: Color(0xff949ba7),
+    link: Color(0xff82b3fa),
+    blue: Color(0xff2d6bdb),
+    soft: Color(0xff273b5e),
+    softText: Color(0xffb4d0fc),
+    field: Color(0xff626975),
+    redBg: Color(0xff4b282b),
+    redText: Color(0xfff5a3a3),
+    redSoft: Color(0xfff7bcbc),
+    red: Color(0xffb2383d),
+    error: Color(0xfff59a9a),
+    greenBg: Color(0xff21402d),
+    green: Color(0xff8bd3a0),
+    amberBg: Color(0xff51431c),
+    amber: Color(0xffe8c274),
+    txBg: Color(0xff3b3321),
+    commit: Color(0xff8a5a14),
+    idea: Color(0xff2b4470),
+    ideaBg: Color(0xff2f333a),
+    current: Color(0xff282c33),
+    keyword: Color(0xffdd9a72),
+    string: Color(0xff85bd85),
+    number: Color(0xff5cbcc8),
+    function: Color(0xff78b5f7),
+    column: Color(0xffc9a4e6),
+    production: Color(0xff5a2528),
+    staging: Color(0xff51401a),
+    development: Color(0xff234a31),
+    ideaLabel: Color(0xffbcc2cd),
+    changed: Color(0xfff2d594),
+    note: Color(0xff454a55),
+  );
+
+  static const light = Palette(
+    isDark: false,
+    bg: Color(0xffffffff),
+    panel: Color(0xfff2f3f5),
+    line: Color(0xffdfe1e5),
+    line2: Color(0xffc4c8d0),
+    button: Color(0xffe3e5ea),
+    picked: Color(0xffffffff),
+    text: Color(0xff1f2329),
+    dim: Color(0xff535965),
+    faint: Color(0xff636a76),
+    link: Color(0xff1f5fc4),
+    blue: Color(0xff2d6bdb),
+    soft: Color(0xffdce8fd),
+    softText: Color(0xff1b4c9e),
+    field: Color(0xff848b98),
+    redBg: Color(0xfffbe3e4),
+    redText: Color(0xffa12329),
+    redSoft: Color(0xff8a1f25),
+    red: Color(0xffb2383d),
+    error: Color(0xffb3262d),
+    greenBg: Color(0xffdff2e5),
+    green: Color(0xff1e6b3d),
+    amberBg: Color(0xfffbeccb),
+    amber: Color(0xff775200),
+    txBg: Color(0xfffdf3dc),
+    commit: Color(0xff8a5a14),
+    idea: Color(0xffdce8fd),
+    ideaBg: Color(0xffeceef2),
+    current: Color(0xfff1f5fb),
+    keyword: Color(0xff9a4a12),
+    string: Color(0xff2b6e35),
+    number: Color(0xff0f6977),
+    function: Color(0xff1f5fb0),
+    column: Color(0xff7b3fa8),
+    production: Color(0xff9c3238),
+    staging: Color(0xff77570f),
+    development: Color(0xff2a6641),
+    ideaLabel: Color(0xff49505c),
+    changed: Color(0xff6b4a00),
+    note: Color(0xff3a3f4a),
+  );
+
+  /// True black saves power on OLED screens.
+  static const black = Palette(
+    isDark: true,
+    bg: Color(0xff000000),
+    panel: Color(0xff121417),
+    line: Color(0xff2a2d33),
+    line2: Color(0xff454a55),
+    button: Color(0xff24272d),
+    picked: Color(0xff434955),
+    text: Color(0xffdfe2e7),
+    dim: Color(0xffa9afba),
+    faint: Color(0xff949ba7),
+    link: Color(0xff82b3fa),
+    blue: Color(0xff2d6bdb),
+    soft: Color(0xff1c2f52),
+    softText: Color(0xffb4d0fc),
+    field: Color(0xff626975),
+    redBg: Color(0xff4b282b),
+    redText: Color(0xfff5a3a3),
+    redSoft: Color(0xfff7bcbc),
+    red: Color(0xffb2383d),
+    error: Color(0xfff59a9a),
+    greenBg: Color(0xff21402d),
+    green: Color(0xff8bd3a0),
+    amberBg: Color(0xff51431c),
+    amber: Color(0xffe8c274),
+    txBg: Color(0xff2a2415),
+    commit: Color(0xff8a5a14),
+    idea: Color(0xff2b4470),
+    ideaBg: Color(0xff1b1e23),
+    current: Color(0xff15181c),
+    keyword: Color(0xffdd9a72),
+    string: Color(0xff85bd85),
+    number: Color(0xff5cbcc8),
+    function: Color(0xff78b5f7),
+    column: Color(0xffc9a4e6),
+    production: Color(0xff5a2528),
+    staging: Color(0xff51401a),
+    development: Color(0xff234a31),
+    ideaLabel: Color(0xffbcc2cd),
+    changed: Color(0xfff2d594),
+    note: Color(0xff454a55),
+  );
 }
 
-const mono = TextStyle(fontFamily: 'JetBrains Mono', fontSize: 14, height: 1.5, color: C.text);
+/// The colours in use. [StudioApp] sets [now] and rebuilds every widget, so none of these may be kept in a constant.
+abstract final class C {
+  static Palette now = Palette.dark;
+  static Color get bg => now.bg;
+  static Color get panel => now.panel;
+  static Color get line => now.line;
+  static Color get line2 => now.line2;
+  static Color get button => now.button;
+  static Color get picked => now.picked;
+  static Color get text => now.text;
+  static Color get dim => now.dim;
+  static Color get faint => now.faint;
+  static Color get link => now.link;
+  static Color get blue => now.blue;
+  static Color get soft => now.soft;
+  static Color get softText => now.softText;
+  static Color get field => now.field;
+  static Color get redBg => now.redBg;
+  static Color get redText => now.redText;
+  static Color get redSoft => now.redSoft;
+  static Color get red => now.red;
+  static Color get error => now.error;
+  static Color get greenBg => now.greenBg;
+  static Color get green => now.green;
+  static Color get amberBg => now.amberBg;
+  static Color get amber => now.amber;
+  static Color get txBg => now.txBg;
+  static Color get commit => now.commit;
+  static Color get idea => now.idea;
+  static Color get ideaBg => now.ideaBg;
+  static Color get current => now.current;
+  static Color get keyword => now.keyword;
+  static Color get string => now.string;
+  static Color get number => now.number;
+  static Color get function => now.function;
+  static Color get column => now.column;
+  static Color get production => now.production;
+  static Color get staging => now.staging;
+  static Color get development => now.development;
+  static Color get ideaLabel => now.ideaLabel;
+  static Color get changed => now.changed;
+  static Color get note => now.note;
+}
+
+/// How large SQL and table cells are shown.
+abstract final class Cells {
+  static double size = 14;
+  static bool compact = false;
+  static double get row => (compact ? 34 : 47) + (size - 14) * 1.5;
+}
+
+/// Takes the colours and sizes from the settings; true when something changed.
+bool applyLook(Store s, Brightness phone) {
+  final p = switch (s.look) {
+    Look.system => phone == Brightness.dark ? Palette.dark : Palette.light,
+    Look.light => Palette.light,
+    Look.dark => Palette.dark,
+    Look.black => Palette.black,
+  };
+  final size = s.textSize.toDouble();
+  if (C.now == p && Cells.size == size && Cells.compact == s.compact) return false;
+  C.now = p;
+  Cells.size = size;
+  Cells.compact = s.compact;
+  return true;
+}
+
+/// Light signs on the phone's own bars for dark colours behind them.
+SystemUiOverlayStyle barStyle({required bool dark}) => SystemUiOverlayStyle(
+  statusBarColor: Colors.transparent,
+  statusBarIconBrightness: dark ? Brightness.light : Brightness.dark,
+  statusBarBrightness: dark ? Brightness.dark : Brightness.light,
+  systemNavigationBarColor: C.panel,
+  systemNavigationBarIconBrightness: C.now.isDark ? Brightness.light : Brightness.dark,
+);
+
+TextStyle get mono => TextStyle(fontFamily: 'JetBrains Mono', fontSize: 14, height: 1.5, color: C.text);
 const bold = TextStyle(fontWeight: FontWeight.w600);
-const dim14 = TextStyle(fontSize: 14, color: C.dim);
+TextStyle get dim14 => TextStyle(fontSize: 14, color: C.dim);
 
 Color envColor(Env e) => switch (e) {
-  Env.production => const Color(0xff5a2528),
-  Env.staging => const Color(0xff51401a),
-  Env.development => const Color(0xff234a31),
+  Env.production => C.production,
+  Env.staging => C.staging,
+  Env.development => C.development,
 };
 
 // Material spaces letters out; the design does not.
 const _tight = TextStyle(letterSpacing: 0), _body = TextStyle(letterSpacing: 0, fontSize: 15);
 
 ThemeData theme() {
-  final base = ThemeData(brightness: Brightness.dark, fontFamily: 'Inter', colorSchemeSeed: C.blue);
+  final base = ThemeData(brightness: C.now.isDark ? Brightness.dark : Brightness.light, fontFamily: 'Inter', colorSchemeSeed: C.blue);
   return base.copyWith(
     scaffoldBackgroundColor: C.bg,
     splashFactory: InkSparkle.splashFactory,
     textTheme: base.textTheme.apply(bodyColor: C.text, displayColor: C.text).merge(const TextTheme(bodyLarge: _tight, bodyMedium: _body, bodySmall: _tight, labelLarge: _tight, titleMedium: _tight)),
-    textSelectionTheme: const TextSelectionThemeData(cursorColor: Colors.white, selectionColor: Color(0x662d6bdb), selectionHandleColor: C.link),
-    checkboxTheme: CheckboxThemeData(fillColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? C.link : null), checkColor: const WidgetStatePropertyAll(C.bg)),
+    textSelectionTheme: TextSelectionThemeData(cursorColor: C.text, selectionColor: Color(0x662d6bdb), selectionHandleColor: C.link),
+    switchTheme: SwitchThemeData(
+      thumbColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? Colors.white : C.dim),
+      trackColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? C.blue : C.button),
+      trackOutlineColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? C.blue : C.field),
+    ),
+    checkboxTheme: CheckboxThemeData(fillColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? C.link : null), checkColor: WidgetStatePropertyAll(C.bg)),
   );
 }
 
@@ -76,53 +337,64 @@ double roomAboveKeyboard(BuildContext context) {
   return (MediaQuery.sizeOf(context).height - view.viewInsets.bottom / view.devicePixelRatio) / (scale < 1 ? 1 : scale);
 }
 
+enum _Kind { plain, main, soft, danger }
+
 /// A filled button from the design.
 class Btn extends StatelessWidget {
-  const Btn(this.label, this.onTap, {super.key, this.color = C.button, this.textColor = C.text, this.height = 48, this.padding = 14, this.size = 15});
-  const Btn.main(this.label, this.onTap, {super.key, this.height = 52, this.padding = 14, this.size = 16}) : color = C.blue, textColor = Colors.white;
-  const Btn.soft(this.label, this.onTap, {super.key, this.height = 48, this.padding = 14, this.size = 15}) : color = C.soft, textColor = C.softText;
-  const Btn.danger(this.label, this.onTap, {super.key, this.height = 48, this.padding = 14, this.size = 15}) : color = C.redBg, textColor = C.redText;
+  const Btn(this.label, this.onTap, {super.key, this.color, this.textColor, this.height = 48, this.padding = 14, this.size = 15}) : _kind = _Kind.plain;
+  const Btn.main(this.label, this.onTap, {super.key, this.height = 52, this.padding = 14, this.size = 16}) : _kind = _Kind.main, color = null, textColor = null;
+  const Btn.soft(this.label, this.onTap, {super.key, this.height = 48, this.padding = 14, this.size = 15}) : _kind = _Kind.soft, color = null, textColor = null;
+  const Btn.danger(this.label, this.onTap, {super.key, this.height = 48, this.padding = 14, this.size = 15}) : _kind = _Kind.danger, color = null, textColor = null;
 
   final String label;
   final VoidCallback? onTap;
-  final Color color, textColor;
+  final _Kind _kind;
+  final Color? color, textColor;
   final double height, padding, size;
 
   @override
-  Widget build(BuildContext context) => Semantics(
-    button: true,
-    enabled: onTap != null,
-    child: Material(
-      color: onTap == null ? C.button : color,
-      borderRadius: BorderRadius.circular(8),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        child: ConstrainedBox(
-          constraints: BoxConstraints(minHeight: height),
-          child: Padding(
-            padding: EdgeInsets.symmetric(horizontal: padding, vertical: 6),
-            child: Center(
-              widthFactor: 1,
-              heightFactor: 1,
-              child: Text(
-                label,
-                textAlign: TextAlign.center,
-                style: TextStyle(fontWeight: FontWeight.w600, fontSize: size, color: onTap == null ? C.dim : textColor),
+  Widget build(BuildContext context) {
+    final (back, front) = switch (_kind) {
+      _Kind.plain => (color ?? C.button, textColor ?? C.text),
+      _Kind.main => (C.blue, Colors.white),
+      _Kind.soft => (C.soft, C.softText),
+      _Kind.danger => (C.redBg, C.redText),
+    };
+    return Semantics(
+      button: true,
+      enabled: onTap != null,
+      child: Material(
+        color: onTap == null ? C.button : back,
+        borderRadius: BorderRadius.circular(8),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: height),
+            child: Padding(
+              padding: EdgeInsets.symmetric(horizontal: padding, vertical: 6),
+              child: Center(
+                widthFactor: 1,
+                heightFactor: 1,
+                child: Text(
+                  label,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontWeight: FontWeight.w600, fontSize: size, color: onTap == null ? C.dim : front),
+                ),
               ),
             ),
           ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 class LinkBtn extends StatelessWidget {
-  const LinkBtn(this.label, this.onTap, {super.key, this.color = C.link, this.size = 14});
+  const LinkBtn(this.label, this.onTap, {super.key, this.color, this.size = 14});
   final String label;
   final VoidCallback? onTap;
-  final Color color;
+  final Color? color;
   final double size;
   @override
   Widget build(BuildContext context) => Semantics(
@@ -137,7 +409,7 @@ class LinkBtn extends StatelessWidget {
           heightFactor: 1,
           child: Text(
             label,
-            style: TextStyle(fontWeight: FontWeight.w600, fontSize: size, color: color),
+            style: TextStyle(fontWeight: FontWeight.w600, fontSize: size, color: color ?? C.link),
           ),
         ),
       ),
@@ -236,7 +508,7 @@ class Field extends StatelessWidget {
                 if (extra != null)
                   TextSpan(
                     text: '  $extra',
-                    style: const TextStyle(color: C.dim, fontWeight: FontWeight.w400),
+                    style: TextStyle(color: C.dim, fontWeight: FontWeight.w400),
                   ),
               ],
             ),
@@ -264,12 +536,12 @@ class Field extends StatelessWidget {
           decoration: InputDecoration(
             isDense: true,
             hintText: hint,
-            hintStyle: const TextStyle(color: C.faint),
+            hintStyle: TextStyle(color: C.faint),
             filled: true,
             fillColor: enabled ? C.bg : C.panel,
             contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 13),
             enabledBorder: _border(C.field),
-            disabledBorder: _border(const Color(0xff3f444d)),
+            disabledBorder: _border(C.line2),
             focusedBorder: _border(C.link),
           ),
         ),
@@ -327,7 +599,7 @@ class ListRow extends StatelessWidget {
       constraints: BoxConstraints(minHeight: minHeight),
       padding: const EdgeInsets.symmetric(vertical: 8),
       alignment: Alignment.centerLeft,
-      decoration: const BoxDecoration(
+      decoration: BoxDecoration(
         border: Border(bottom: BorderSide(color: C.line)),
       ),
       child: child,
@@ -362,7 +634,7 @@ Future<T?> openSheet<T>(BuildContext context, String title, List<Widget> Functio
   useSafeArea: true,
   backgroundColor: C.panel,
   barrierColor: const Color(0xa608090b),
-  shape: const RoundedRectangleBorder(
+  shape: RoundedRectangleBorder(
     borderRadius: BorderRadius.vertical(top: Radius.circular(12)),
     side: BorderSide(color: C.line2),
   ),
@@ -398,7 +670,7 @@ Future<T?> openSheet<T>(BuildContext context, String title, List<Widget> Functio
             if (foot != null)
               Container(
                 padding: const EdgeInsets.fromLTRB(20, 10, 20, 14),
-                decoration: const BoxDecoration(
+                decoration: BoxDecoration(
                   border: Border(top: BorderSide(color: C.line)),
                 ),
                 child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: foot(context, set)),
@@ -422,7 +694,7 @@ class ErrorLine extends StatelessWidget {
             padding: const EdgeInsets.only(bottom: 10),
             child: Text(
               text!,
-              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: C.error),
+              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: C.error),
             ),
           ),
         );
@@ -437,76 +709,79 @@ class TopBar extends StatelessWidget {
   final VoidCallback? onLock, onBack, onSearch, onTitle;
 
   @override
-  Widget build(BuildContext context) => Material(
-    color: envColor(env),
-    child: SafeArea(
-      bottom: false,
-      child: Padding(
-        padding: EdgeInsets.fromLTRB(onBack == null ? 16 : 4, lowScreen(context) ? 3 : 11, 12, lowScreen(context) ? 3 : 11),
-        child: Row(
-          children: [
-            if (onBack != null)
-              IconButton(
-                onPressed: onBack,
-                tooltip: 'Back',
-                icon: const Icon(Icons.chevron_left, size: 30, color: Colors.white),
-              ),
-            Expanded(
-              child: InkWell(
-                onTap: onTitle,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 18, height: 1.25, fontWeight: FontWeight.w600, color: Colors.white),
-                    ),
-                    Text(
-                      line,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 14, height: 1.3, color: Colors.white),
-                    ),
-                  ],
+  Widget build(BuildContext context) => AnnotatedRegion(
+    value: barStyle(dark: true),
+    child: Material(
+      color: envColor(env),
+      child: SafeArea(
+        bottom: false,
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(onBack == null ? 16 : 4, lowScreen(context) ? 3 : 11, 12, lowScreen(context) ? 3 : 11),
+          child: Row(
+            children: [
+              if (onBack != null)
+                IconButton(
+                  onPressed: onBack,
+                  tooltip: 'Back',
+                  icon: const Icon(Icons.chevron_left, size: 30, color: Colors.white),
+                ),
+              Expanded(
+                child: InkWell(
+                  onTap: onTitle,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 18, height: 1.25, fontWeight: FontWeight.w600, color: Colors.white),
+                      ),
+                      Text(
+                        line,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 14, height: 1.3, color: Colors.white),
+                      ),
+                    ],
+                  ),
                 ),
               ),
-            ),
-            if (onSearch != null)
-              IconButton(
-                onPressed: onSearch,
-                tooltip: 'Find anything',
-                icon: const Icon(Icons.search, size: 24, color: Colors.white),
-              ),
-            if (onLock != null)
-              Semantics(
-                button: true,
-                child: Material(
-                  color: const Color(0x40000000),
-                  shape: const StadiumBorder(),
-                  clipBehavior: Clip.antiAlias,
-                  child: InkWell(
-                    onTap: onLock,
-                    child: Container(
-                      constraints: const BoxConstraints(minHeight: 44),
-                      padding: const EdgeInsets.symmetric(horizontal: 14),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(canEdit ? Icons.lock_open_outlined : Icons.lock_outline, size: 17, color: Colors.white),
-                          const SizedBox(width: 7),
-                          Text(
-                            canEdit ? 'Can edit' : 'Read only',
-                            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: Colors.white),
-                          ),
-                        ],
+              if (onSearch != null)
+                IconButton(
+                  onPressed: onSearch,
+                  tooltip: 'Find anything',
+                  icon: const Icon(Icons.search, size: 24, color: Colors.white),
+                ),
+              if (onLock != null)
+                Semantics(
+                  button: true,
+                  child: Material(
+                    color: const Color(0x40000000),
+                    shape: const StadiumBorder(),
+                    clipBehavior: Clip.antiAlias,
+                    child: InkWell(
+                      onTap: onLock,
+                      child: Container(
+                        constraints: const BoxConstraints(minHeight: 44),
+                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(canEdit ? Icons.lock_open_outlined : Icons.lock_outline, size: 17, color: Colors.white),
+                            const SizedBox(width: 7),
+                            Text(
+                              canEdit ? 'Can edit' : 'Read only',
+                              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: Colors.white),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
                 ),
-              ),
-          ],
+            ],
+          ),
         ),
       ),
     ),
@@ -529,7 +804,7 @@ class NoteBar extends StatelessWidget {
               liveRegion: true,
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-                decoration: BoxDecoration(color: C.line2, borderRadius: BorderRadius.circular(8)),
+                decoration: BoxDecoration(color: C.note, borderRadius: BorderRadius.circular(8)),
                 child: Text(note!, style: const TextStyle(fontSize: 14, color: Colors.white)),
               ),
             ),
@@ -540,7 +815,7 @@ class NoteBar extends StatelessWidget {
 class Letter extends StatelessWidget {
   const Letter(this.kind, {super.key});
   final String kind;
-  static const _tints = {'keyword': C.keyword, 'table': C.link, 'column': C.column, 'function': C.number, 'primary': C.amber, 'link': C.number};
+  static Map<String, Color> get _tints => {'keyword': C.keyword, 'table': C.link, 'column': C.column, 'function': C.number, 'primary': C.amber, 'link': C.number};
   static const _letters = {'primary': 'k', 'keyword': 'k', 'table': 't', 'column': 'c', 'function': 'f', 'link': 'l'};
   @override
   Widget build(BuildContext context) => ExcludeSemantics(

@@ -10,9 +10,9 @@ import '../pg/wire.dart';
 import 'kit.dart';
 
 class GridCell {
-  const GridCell(this.text, {this.color = C.text, this.bg, this.strong = false, this.struck = false});
+  const GridCell(this.text, {this.color, this.bg, this.strong = false, this.struck = false});
   final String? text;
-  final Color color;
+  final Color? color;
   final Color? bg;
   final bool strong, struck;
 }
@@ -32,8 +32,6 @@ class DataGrid extends StatelessWidget {
   final String? fontFamily;
   final Widget? footer;
 
-  static const rowHeight = 47.0;
-
   static String _short(String s) {
     final cut = s.length > 200 ? s.substring(0, 200) : s;
     return cut.replaceAll(RegExp(r'\s+'), ' ');
@@ -42,7 +40,7 @@ class DataGrid extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scale = MediaQuery.textScalerOf(context).scale(1);
-    final height = rowHeight * max(1.0, scale);
+    final height = Cells.row * max(1.0, scale);
     // The longest text of the first rows decides the width, measured in the real font.
     double measure(String text, double size) => (TextPainter(
       text: TextSpan(
@@ -61,10 +59,10 @@ class DataGrid extends StatelessWidget {
             final s = _short(cell(r, c).text ?? 'NULL');
             if (s.length > longest.length) longest = s;
           }
-          return (max(measure(longest, 14), measure('${heads[c]} ↓', 13)) + 34).clamp(64.0, 300.0 * scale);
+          return (max(measure(longest, Cells.size), measure('${heads[c]} ↓', Cells.size - 1)) + 34).clamp(64.0, 300.0 * scale * Cells.size / 14);
         }(),
     ];
-    final markWidth = mark == null ? 0.0 : max(40.0, 10.0 * '$rows'.length + 16) * scale;
+    final markWidth = mark == null ? 0.0 : max(40.0, 10.0 * '$rows'.length + 16) * scale * Cells.size / 14;
     final total = widths.fold(markWidth, (a, b) => a + b);
     Widget box(double w, Widget child, {bool r = false, Color? bg, bool side = false}) => Container(
       width: w,
@@ -73,8 +71,8 @@ class DataGrid extends StatelessWidget {
       decoration: BoxDecoration(
         color: bg,
         border: Border(
-          bottom: const BorderSide(color: C.line),
-          right: side ? const BorderSide(color: C.line) : BorderSide.none,
+          bottom: BorderSide(color: C.line),
+          right: side ? BorderSide(color: C.line) : BorderSide.none,
         ),
       ),
       child: child,
@@ -87,7 +85,7 @@ class DataGrid extends StatelessWidget {
           child: Column(
             children: [
               Container(
-                height: 44 * max(1.0, scale),
+                height: (44 + (Cells.size - 14) * 1.5) * max(1.0, scale),
                 color: C.panel,
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -96,12 +94,12 @@ class DataGrid extends StatelessWidget {
                       Container(
                         width: markWidth,
                         alignment: Alignment.center,
-                        decoration: const BoxDecoration(
+                        decoration: BoxDecoration(
                           border: Border(bottom: BorderSide(color: C.line)),
                         ),
                         child: Text(
                           '#',
-                          style: TextStyle(fontFamily: fontFamily, fontSize: 13, color: C.dim),
+                          style: TextStyle(fontFamily: fontFamily, fontSize: Cells.size - 1, color: C.dim),
                         ),
                       ),
                     for (var c = 0; c < heads.length; c++)
@@ -115,7 +113,7 @@ class DataGrid extends StatelessWidget {
                               '${heads[c]}${arrow?.call(c) ?? ''}',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: TextStyle(fontFamily: fontFamily, fontSize: 13, fontWeight: FontWeight.w600, color: C.dim),
+                              style: TextStyle(fontFamily: fontFamily, fontSize: Cells.size - 1, fontWeight: FontWeight.w600, color: C.dim),
                             ),
                             r: right[c],
                           ),
@@ -147,7 +145,7 @@ class DataGrid extends StatelessWidget {
                               Container(
                                 width: markWidth,
                                 alignment: Alignment.center,
-                                decoration: const BoxDecoration(
+                                decoration: BoxDecoration(
                                   color: C.panel,
                                   border: Border(
                                     bottom: BorderSide(color: C.line),
@@ -156,7 +154,7 @@ class DataGrid extends StatelessWidget {
                                 ),
                                 child: Text(
                                   m.$1,
-                                  style: TextStyle(fontFamily: 'JetBrains Mono', fontSize: 13, color: m.$2),
+                                  style: TextStyle(fontFamily: 'JetBrains Mono', fontSize: Cells.size - 1, color: m.$2),
                                 ),
                               ),
                             for (var c = 0; c < heads.length; c++)
@@ -170,8 +168,8 @@ class DataGrid extends StatelessWidget {
                                     overflow: TextOverflow.ellipsis,
                                     style: TextStyle(
                                       fontFamily: fontFamily,
-                                      fontSize: 14,
-                                      color: x.text == null ? C.faint : x.color,
+                                      fontSize: Cells.size,
+                                      color: x.text == null ? C.faint : x.color ?? C.text,
                                       fontWeight: x.strong ? FontWeight.w600 : null,
                                       decoration: x.struck ? TextDecoration.lineThrough : null,
                                       fontFeatures: const [FontFeature.tabularFigures()],
@@ -225,7 +223,7 @@ class ResultChart extends StatelessWidget {
         if (c.isNumber) i,
     ];
     if (numbers.isEmpty) {
-      return const Center(
+      return Center(
         child: Padding(
           padding: EdgeInsets.all(28),
           child: Text(

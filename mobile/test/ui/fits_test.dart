@@ -34,6 +34,13 @@ void main() {
         await p.tap('Structure');
         await t.tap(find.byTooltip('Back'));
         await p.settle();
+        await p.tap('Settings');
+        await p.shot('$name-settings');
+        for (final x in ['App lock', 'Open source licences']) {
+          await t.scrollUntilVisible(find.text(x), 80, scrollable: find.byType(Scrollable).last);
+          await p.settle();
+          await p.shot('$name-settings-${x.split(' ').first}');
+        }
         await p.tap('Servers');
         await t.tap(find.byTooltip('Change Shop'));
         await p.settle();

@@ -19,6 +19,15 @@ Change shared code on `android`, then merge it into `ios`: `git switch ios && gi
 - `lib/core`: table edits, suggestions, storage, plain-words questions
 - `lib/ui`, `lib/app.dart`: the screens and their state
 
+## Settings
+
+The Settings tab holds the theme (System, Light, Dark, Black), text size, row and time limits, the
+history, opening the last server at start, and the privacy switches. The app lock and the hidden
+screen need `MainActivity.kt`, so they are shown on Android only (`Native.canProtect`).
+
+Colours live in `Palette` in `lib/ui/kit.dart`; `test/look_test.dart` checks that text stays readable
+in every theme. Never keep a `C.` colour in a constant: it would not follow the theme.
+
 ## Safety
 
 - A Production server opens read only, and the server itself enforces it (`BEGIN READ ONLY`).

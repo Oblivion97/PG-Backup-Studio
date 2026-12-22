@@ -20,11 +20,11 @@ TextSpan colourSql(String sql, TextStyle style) {
         TextSpan(
           text: t.text,
           style: switch (t.kind) {
-            TokenKind.string => const TextStyle(color: C.string),
-            TokenKind.comment => const TextStyle(color: C.faint),
-            TokenKind.number => const TextStyle(color: C.number),
-            TokenKind.word when keywords.contains(t.upper) => const TextStyle(color: C.keyword),
-            TokenKind.word when _functions.contains(t.upper) => const TextStyle(color: C.function),
+            TokenKind.string => TextStyle(color: C.string),
+            TokenKind.comment => TextStyle(color: C.faint),
+            TokenKind.number => TextStyle(color: C.number),
+            TokenKind.word when keywords.contains(t.upper) => TextStyle(color: C.keyword),
+            TokenKind.word when _functions.contains(t.upper) => TextStyle(color: C.function),
             _ => null,
           },
         ),
@@ -70,8 +70,8 @@ class SqlEditor extends StatefulWidget {
 
 class _SqlEditorState extends State<SqlEditor> {
   late final _ColourController _text = _ColourController(widget.controller);
-  static const line = 25.0;
-  static const style = TextStyle(fontFamily: 'JetBrains Mono', fontSize: 14, height: line / 14, color: C.text);
+  static const line = 25 / 14;
+  static TextStyle get style => TextStyle(fontFamily: 'JetBrains Mono', fontSize: Cells.size, height: line, color: C.text);
 
   @override
   void initState() {
@@ -94,10 +94,10 @@ class _SqlEditorState extends State<SqlEditor> {
     final lines = text.split('\n');
     final at = sel.isValid ? sel.extentOffset.clamp(0, text.length) : text.length;
     final current = '\n'.allMatches(text.substring(0, at)).length;
-    final scaler = MediaQuery.textScalerOf(context), row = scaler.scale(14) * line / 14;
+    final scaler = MediaQuery.textScalerOf(context), row = scaler.scale(Cells.size) * line;
     final cell =
         (TextPainter(
-          text: const TextSpan(text: 'MMMMMMMMMM', style: style),
+          text: TextSpan(text: 'MMMMMMMMMM', style: style),
           textDirection: TextDirection.ltr,
           textScaler: scaler,
         )..layout()).width /
@@ -118,14 +118,14 @@ class _SqlEditorState extends State<SqlEditor> {
                   right: 0,
                   top: 12 + current * row,
                   height: row,
-                  child: const ColoredBox(color: C.current),
+                  child: ColoredBox(color: C.current),
                 ),
                 Positioned(
                   left: gutter - 1,
                   top: 0,
                   bottom: 0,
                   width: 1,
-                  child: const ColoredBox(color: C.line),
+                  child: ColoredBox(color: C.line),
                 ),
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -159,7 +159,7 @@ class _SqlEditorState extends State<SqlEditor> {
                               smartQuotesType: SmartQuotesType.disabled,
                               textCapitalization: TextCapitalization.none,
                               scrollPadding: const EdgeInsets.all(24),
-                              strutStyle: const StrutStyle(fontFamily: 'JetBrains Mono', fontSize: 14, height: line / 14, forceStrutHeight: true),
+                              strutStyle: StrutStyle(fontFamily: 'JetBrains Mono', fontSize: Cells.size, height: line, forceStrutHeight: true),
                               style: style,
                               decoration: const InputDecoration(border: InputBorder.none, isDense: true, contentPadding: EdgeInsets.fromLTRB(8, 12, 12, 12)),
                             ),

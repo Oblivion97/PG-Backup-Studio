@@ -12,7 +12,7 @@ import 'pg/console.dart';
 import 'pg/sql.dart';
 import 'pg/wire.dart';
 
-enum Nav { query, tables, saved, servers }
+enum Nav { query, tables, saved, servers, settings }
 
 class QueryTab {
   QueryTab(this.title, String sql) : text = TextEditingController(text: sql);
@@ -62,7 +62,10 @@ class AppState extends ChangeNotifier {
   bool canEdit = false;
   Timer? _lockTimer;
   bool _lockDue = false;
-  static const editTime = Duration(minutes: 10);
+  Duration get editTime => Duration(minutes: store.editMinutes);
+
+  /// The phone is asking for the fingerprint or PIN, which looks like leaving the app.
+  bool asking = false;
 
   String? note;
   Timer? _noteTimer;

@@ -13,6 +13,7 @@ import '../pg/sql.dart';
 import 'editor.dart';
 import 'grid.dart';
 import 'kit.dart';
+import 'settings.dart';
 import 'table.dart';
 
 const _keys = ['SELECT ', 'FROM ', 'WHERE ', 'JOIN ', '*', ',', '.', '()', "''", '=', '<', '>', ';', '_', 'GROUP BY ', 'ORDER BY ', 'LIMIT '];
@@ -81,7 +82,7 @@ class _QueryPageState extends State<QueryPage> {
 
   Widget _tabs() => Container(
     height: 46,
-    decoration: const BoxDecoration(
+    decoration: BoxDecoration(
       color: C.panel,
       border: Border(bottom: BorderSide(color: C.line)),
     ),
@@ -120,7 +121,7 @@ class _QueryPageState extends State<QueryPage> {
             app.tabs.add(QueryTab('Query ${app.tabs.length + 1}', ''));
             app.tabIndex = app.tabs.length - 1;
           }),
-          icon: const Icon(Icons.add, color: C.dim, size: 22),
+          icon: Icon(Icons.add, color: C.dim, size: 22),
         ),
       ],
     ),
@@ -157,7 +158,7 @@ class _QueryPageState extends State<QueryPage> {
     padding: low ? const EdgeInsets.fromLTRB(8, 0, 8, 0) : const EdgeInsets.fromLTRB(12, 10, 12, 10),
     decoration: low
         ? null
-        : const BoxDecoration(
+        : BoxDecoration(
             border: Border(top: BorderSide(color: C.line)),
           ),
     child: Row(
@@ -261,13 +262,13 @@ class _QueryPageState extends State<QueryPage> {
                           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
                           decoration: BoxDecoration(
                             color: i == 0 ? C.idea : null,
-                            border: const Border(bottom: BorderSide(color: C.line)),
+                            border: Border(bottom: BorderSide(color: C.line)),
                           ),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             mainAxisAlignment: MainAxisAlignment.center,
                             children: [
-                              Text(q.label, style: const TextStyle(fontSize: 13, color: Color(0xffbcc2cd))),
+                              Text(q.label, style: TextStyle(fontSize: 13, color: C.ideaLabel)),
                               Text(q.show, maxLines: 1, overflow: TextOverflow.ellipsis, style: mono.copyWith(height: 1.4)),
                             ],
                           ),
@@ -327,7 +328,7 @@ class _QueryPageState extends State<QueryPage> {
             child: Container(
               constraints: BoxConstraints(minHeight: low ? 44 : 56),
               padding: const EdgeInsets.symmetric(horizontal: 16),
-              decoration: const BoxDecoration(
+              decoration: BoxDecoration(
                 border: Border(bottom: BorderSide(color: C.line)),
               ),
               child: Row(
@@ -341,7 +342,7 @@ class _QueryPageState extends State<QueryPage> {
                     ),
                   ),
                   const SizedBox(width: 12),
-                  const Text(
+                  Text(
                     'Edit SQL',
                     style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: C.link),
                   ),
@@ -375,15 +376,15 @@ class _QueryPageState extends State<QueryPage> {
           ),
         Expanded(
           child: app.running
-              ? const Center(
+              ? Center(
                   child: Text('Running…', style: TextStyle(color: C.dim)),
                 )
               : t.failure != null
-              ? _message('Did not run', [Text(t.failure!, style: const TextStyle(color: C.error))])
+              ? _message('Did not run', [Text(t.failure!, style: TextStyle(color: C.error))])
               : t.plan != null
               ? _plan(t.plan!)
               : cur == null
-              ? _message('Not run yet', const [Text('Tap Run.', style: TextStyle(color: C.dim))])
+              ? _message('Not run yet', [Text('Tap Run.', style: TextStyle(color: C.dim))])
               : cur.error != null
               ? _error(t)
               : r!.hasRows
@@ -417,7 +418,7 @@ class _QueryPageState extends State<QueryPage> {
   Widget _error(QueryTab t) {
     final cur = t.current!, e = cur.error!, at = cur.errorOffset;
     return _message('Error', [
-      SelectableText(e.message, style: const TextStyle(color: C.error, fontSize: 16)),
+      SelectableText(e.message, style: TextStyle(color: C.error, fontSize: 16)),
       if (e.detail != null)
         Padding(
           padding: const EdgeInsets.only(top: 8),
@@ -454,9 +455,12 @@ class _QueryPageState extends State<QueryPage> {
       Text(
         [
           if (n > 0 || t.current!.result!.changed != null) '${count(n)} changed.' else '${t.current!.result!.tag}.',
-          if (app.pending && o.wrote) 'Check the result with another query, then commit or undo. After 15 idle minutes the server undoes it.' else if (o.savedNow) 'This kind of statement is saved at once.',
+          if (app.pending && o.wrote)
+            'Check the result with another query, then commit or undo. After 15 idle minutes the server undoes it.'
+          else if (o.savedNow)
+            'This kind of statement is saved at once.',
         ].join(' '),
-        style: const TextStyle(color: C.dim),
+        style: TextStyle(color: C.dim),
       ),
       for (final x in notices)
         Padding(
@@ -509,7 +513,7 @@ class _QueryPageState extends State<QueryPage> {
             ],
           ),
         ),
-        const Divider(height: 1, color: C.line),
+        Divider(height: 1, color: C.line),
         Expanded(
           child: t.chart
               ? ResultChart(result: r, order: order, column: t.chartColumn, onColumn: (i) => app.update(() => t.chartColumn = i))
@@ -533,7 +537,7 @@ class _QueryPageState extends State<QueryPage> {
                   }),
                   onRow: (i) => _openRow(t, order, i),
                   footer: order.isEmpty
-                      ? const Padding(
+                      ? Padding(
                           padding: EdgeInsets.all(28),
                           child: Text(
                             'No rows match.',
@@ -544,7 +548,7 @@ class _QueryPageState extends State<QueryPage> {
                       : r.truncated
                       ? Padding(
                           padding: const EdgeInsets.all(16),
-                          child: Text('There are more rows. Change the row limit in Tools to see up to 10,000.', style: dim14),
+                          child: Text('There are more rows. Change the row limit in Settings to see up to 10,000.', style: dim14),
                         )
                       : null,
                 ),
@@ -641,10 +645,10 @@ Future<bool> _askUnlock(BuildContext context, AppState app) async =>
     await openSheet<bool>(
       context,
       '${app.env.label} is read only',
-      (_, _) => const [Text('This statement changes data. Turn on editing for this connection first.', style: TextStyle(color: C.dim)), SizedBox(height: 8)],
+      (_, _) => [Text('This statement changes data. Turn on editing for this connection first.', style: TextStyle(color: C.dim)), SizedBox(height: 8)],
       foot: (context, _) => [
         Btn(
-          app.env == Env.production ? 'Allow changes for 10 minutes' : 'Allow changes',
+          app.env == Env.production ? 'Allow changes for ${app.store.editMinutes} minutes' : 'Allow changes',
           () {
             app.unlock();
             Navigator.pop(context, true);
@@ -666,7 +670,7 @@ Future<bool> _guard(BuildContext context, AppState app, String sql, List<String>
         (context, set) => [
           Text(
             [...risks, if (risks.isEmpty) 'It changes ${app.env.label}.', alone ? 'It is saved at once and cannot be undone.' : 'You can still undo before you commit.'].join(' '),
-            style: const TextStyle(color: C.dim),
+            style: TextStyle(color: C.dim),
           ),
           const SizedBox(height: 12),
           CodeBox(sql, danger: true),
@@ -699,7 +703,7 @@ void openShare(BuildContext context, AppState app, QueryTab t) {
     context,
     'Share ${count(rows.length)}',
     (_, _) => [
-      if (r.truncated) const Text('Only the rows shown here are shared, not the whole result.', style: dim14),
+      if (r.truncated) Text('Only the rows shown here are shared, not the whole result.', style: dim14),
       row('CSV file', () => app.store.native.share('$name.csv', 'text/csv', toCsv(r.columns, rows)), ''),
       row('JSON file', () => app.store.native.share('$name.json', 'application/json', toJsonText(r.columns, rows)), ''),
       row('Copy as CSV', () => Clipboard.setData(ClipboardData(text: toCsv(r.columns, rows))), 'Copied as CSV'),
@@ -709,24 +713,9 @@ void openShare(BuildContext context, AppState app, QueryTab t) {
 }
 
 void openTools(BuildContext context, AppState app) {
-  const limits = [100, 1000, 10000], times = [30, 60, 300, 0];
   final s = app.store;
   T next<T>(List<T> list, T v) => list[(list.indexOf(v) + 1) % list.length];
   openSheet<void>(context, 'Query tools', (context, set) {
-    Widget row(String label, String value, VoidCallback go) => ListRow(
-      onTap: go,
-      child: Row(
-        children: [
-          Expanded(
-            child: Text(label, style: const TextStyle(fontWeight: FontWeight.w500)),
-          ),
-          Text(
-            value,
-            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: C.link),
-          ),
-        ],
-      ),
-    );
     void close(VoidCallback go) {
       Navigator.pop(context);
       go();
@@ -739,10 +728,10 @@ void openTools(BuildContext context, AppState app) {
     }
 
     return [
-      row('Save this query', '', () => close(() => _save(context, app))),
-      row('Explain plan', '', () => close(() => app.explain(analyze: false))),
-      row('Explain and time it', '', () => close(() => app.explain(analyze: true))),
-      row(
+      SettingRow('Save this query', '', () => close(() => _save(context, app))),
+      SettingRow('Explain plan', '', () => close(() => app.explain(analyze: false))),
+      SettingRow('Explain and time it', '', () => close(() => app.explain(analyze: true))),
+      SettingRow(
         'Format SQL',
         '',
         () => close(
@@ -753,22 +742,10 @@ void openTools(BuildContext context, AppState app) {
           }),
         ),
       ),
-      row('Suggest queries while typing', s.ideas ? 'On' : 'Off', () => change(() => s.ideas = !s.ideas)),
-      row('Row limit', count(s.rowLimit), () => change(() => s.rowLimit = next(limits, s.rowLimit))),
-      row('Stop queries after', switch (s.timeoutS) {
-        0 => 'Never',
-        30 => '30 s',
-        final x => '${x ~/ 60} min',
-      }, () => change(() => s.timeoutS = next(times, s.timeoutS))),
-      row(
-        'Clear history',
-        '',
-        () => close(() {
-          s.history.clear();
-          s.save();
-          app.say('History cleared');
-        }),
-      ),
+      SettingRow('Suggest queries while typing', s.ideas ? 'On' : 'Off', () => change(() => s.ideas = !s.ideas)),
+      SettingRow('Row limit', count(s.rowLimit), () => change(() => s.rowLimit = next(rowLimits, s.rowLimit))),
+      SettingRow('Stop queries after', timeLabel(s.timeoutS), () => change(() => s.timeoutS = next(timeLimits, s.timeoutS))),
+      SettingRow('All settings', '', () => close(() => app.update(() => app.nav = Nav.settings))),
     ];
   });
 }
@@ -817,10 +794,10 @@ void openAsk(BuildContext context, AppState app, {String question = ''}) {
         if (hasKey == false) ...[
           Field('Your Claude API key', controller: key, secret: true, hint: 'sk-ant-…'),
           const SizedBox(height: 10),
-          const Text('The key is kept in the phone’s secure storage. Your Claude Console account pays for each question.', style: dim14),
+          Text('The key is kept in the phone’s secure storage. Your Claude Console account pays for each question.', style: dim14),
           const SizedBox(height: 10),
         ],
-        const Text('Sends your question with table and column names to Anthropic. Rows never leave the phone. You review the SQL before it runs.', style: dim14),
+        Text('Sends your question with table and column names to Anthropic. Rows never leave the phone. You review the SQL before it runs.', style: dim14),
         if (hasKey ?? false)
           Align(
             alignment: Alignment.centerLeft,
@@ -883,6 +860,7 @@ void openSearch(BuildContext context, AppState app) {
       for (final x in app.store.history) (flat(x.sql), 'History', () => app.openTab('From history', x.sql)),
       ('Start a new table', 'Action', () => openNewTable(nav.currentContext!, app)),
       ('Ask in plain words', 'Action', () => openAsk(nav.currentContext!, app)),
+      ('Settings', 'Action', () => app.update(() => app.nav = Nav.settings)),
       ('Query tools', 'Action', () => openTools(nav.currentContext!, app)),
       for (final s in app.store.servers) ('Connect to ${s.name}', s.env.label, () => connectTo(nav.currentContext!, app, s)),
     ];
@@ -906,7 +884,7 @@ void openSearch(BuildContext context, AppState app) {
           ),
         ),
       if (found.isEmpty)
-        const Padding(
+        Padding(
           padding: EdgeInsets.symmetric(vertical: 16),
           child: Text('Nothing matches. Try part of a table or column name.', style: TextStyle(color: C.dim)),
         ),

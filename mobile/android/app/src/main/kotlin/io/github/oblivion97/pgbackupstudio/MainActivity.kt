@@ -1,6 +1,8 @@
 package io.github.oblivion97.pgbackupstudio
 
+import android.app.KeyguardManager
 import android.content.Intent
+import android.view.WindowManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -23,12 +25,46 @@ class MainActivity : FlutterActivity() {
                         share(call.argument<String>("name")!!, call.argument<String>("mime")!!, call.argument<String>("content")!!)
                         result.success(null)
                     }
+                    "hasScreenLock" -> result.success(keyguard.isDeviceSecure)
+                    "confirmOwner" -> confirmOwner(call.argument<String>("title")!!, result)
+                    "hideScreen" -> {
+                        if (call.argument<Boolean>("on")!!) {
+                            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                        } else {
+                            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                        }
+                        result.success(null)
+                    }
                     else -> result.notImplemented()
                 }
             } catch (e: Exception) {
                 result.error("native", e.message ?: e.javaClass.simpleName, null)
             }
         }
+    }
+
+    private val keyguard get() = getSystemService(KEYGUARD_SERVICE) as KeyguardManager
+    private var asked: MethodChannel.Result? = null
+
+    /** The phone's own question: fingerprint, face, PIN, pattern or password. */
+    @Suppress("DEPRECATION") // Its successor needs Android 11; this works on every version the app supports.
+    private fun confirmOwner(title: String, result: MethodChannel.Result) {
+        val ask = keyguard.createConfirmDeviceCredentialIntent(title, null)
+        check(ask != null) { "This phone has no screen lock." }
+        check(asked == null) { "The phone is already asking." }
+        startActivityForResult(ask, CONFIRM)
+        asked = result
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode != CONFIRM) return super.onActivityResult(requestCode, resultCode, data)
+        asked?.success(resultCode == RESULT_OK)
+        asked = null
+    }
+
+    private companion object {
+        const val CONFIRM = 71
     }
 
     private fun share(name: String, mime: String, content: String) {

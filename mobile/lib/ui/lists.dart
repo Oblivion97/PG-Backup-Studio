@@ -56,7 +56,7 @@ class _TablesPageState extends State<TablesPage> {
               child: Text(
                 text,
                 textAlign: TextAlign.center,
-                style: const TextStyle(color: C.dim),
+                style: TextStyle(color: C.dim),
               ),
             );
           }
@@ -69,7 +69,7 @@ class _TablesPageState extends State<TablesPage> {
   Widget _tile(AppState app, TableInfo t) {
     final on = open == t.oid;
     return Container(
-      decoration: const BoxDecoration(
+      decoration: BoxDecoration(
         border: Border(bottom: BorderSide(color: C.line)),
       ),
       child: Column(
@@ -190,7 +190,7 @@ class _SavedPageState extends State<SavedPage> {
                     child: Text(
                       lib == 0 ? 'Nothing saved yet. Open Tools in the query console and choose Save this query.' : 'Queries you run appear here.',
                       textAlign: TextAlign.center,
-                      style: const TextStyle(color: C.dim),
+                      style: TextStyle(color: C.dim),
                     ),
                   ),
                 )
@@ -245,12 +245,12 @@ class ServersPage extends StatelessWidget {
     children: [
       if (app.connectError != null) ErrorLine(app.connectError),
       if (app.connecting)
-        const Padding(
+        Padding(
           padding: EdgeInsets.only(bottom: 12),
           child: Text('Connecting…', style: TextStyle(color: C.dim)),
         ),
       if (app.store.servers.isEmpty)
-        const Padding(
+        Padding(
           padding: EdgeInsets.fromLTRB(4, 40, 4, 24),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -273,8 +273,8 @@ class ServersPage extends StatelessWidget {
       child: Container(
         constraints: const BoxConstraints(minHeight: 50),
         alignment: Alignment.centerLeft,
-        decoration: const BoxDecoration(
-          border: Border(bottom: BorderSide(color: Color(0xff3f444d))),
+        decoration: BoxDecoration(
+          border: Border(bottom: BorderSide(color: C.line2)),
         ),
         child: Text(label, style: const TextStyle(fontWeight: FontWeight.w500)),
       ),
@@ -392,7 +392,7 @@ void openDatabases(BuildContext context, AppState app) => openSheet<void>(
         child: Row(
           children: [
             Expanded(child: Text(d, style: mono.copyWith(fontSize: 15))),
-            if (d == app.server!.database) const Text('Open', style: dim14),
+            if (d == app.server!.database) Text('Open', style: dim14),
           ],
         ),
       ),
@@ -498,7 +498,7 @@ void openServer(BuildContext context, AppState app, Server? old) {
       if (good != null)
         Padding(
           padding: const EdgeInsets.only(bottom: 10),
-          child: Text(good!, style: const TextStyle(fontSize: 14, color: C.green)),
+          child: Text(good!, style: TextStyle(fontSize: 14, color: C.green)),
         ),
       Row(
         children: [
@@ -594,7 +594,7 @@ class _LoadedState<T> extends State<_Loaded<T>> {
               child: Text(
                 error!,
                 textAlign: TextAlign.center,
-                style: const TextStyle(color: C.error),
+                style: TextStyle(color: C.error),
               ),
             ),
             LinkBtn('Try again', _go),
@@ -603,7 +603,7 @@ class _LoadedState<T> extends State<_Loaded<T>> {
       );
     }
     if (items == null) {
-      return const Center(
+      return Center(
         child: Text('Loading…', style: TextStyle(color: C.dim)),
       );
     }
@@ -618,7 +618,7 @@ class _LoadedState<T> extends State<_Loaded<T>> {
               child: Text(
                 widget.empty,
                 textAlign: TextAlign.center,
-                style: const TextStyle(color: C.dim),
+                style: TextStyle(color: C.dim),
               ),
             ),
           for (final x in items!) widget.item(context, x, _go),
@@ -661,7 +661,7 @@ class SessionsList extends StatelessWidget {
               ),
             ],
           ),
-          if (s.waiting) const Text('Waiting for a lock', style: TextStyle(fontSize: 14, color: C.error)),
+          if (s.waiting) Text('Waiting for a lock', style: TextStyle(fontSize: 14, color: C.error)),
           if (s.app.isNotEmpty) Text(s.app, style: dim14),
           if (s.query.isNotEmpty)
             Text(
@@ -703,7 +703,7 @@ class SessionsList extends StatelessWidget {
         const SizedBox(height: 10),
         CodeBox(s.query.isEmpty ? 'No query' : s.query),
         if (!s.canStop)
-          const Padding(
+          Padding(
             padding: EdgeInsets.only(top: 10),
             child: Text('Your login may not stop this session.', style: dim14),
           ),

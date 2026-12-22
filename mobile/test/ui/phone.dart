@@ -33,6 +33,15 @@ class FakeNative extends Native {
   Future<String?> readSecret(String key) async => secrets[key];
   @override
   Future<void> writeSecret(String key, String? value) async => value == null ? secrets.remove(key) : secrets[key] = value;
+  bool screenLock = true, owner = true, hidden = false;
+  @override
+  bool get canProtect => true;
+  @override
+  Future<bool> hasScreenLock() async => screenLock;
+  @override
+  Future<bool> confirmOwner(String title) async => owner;
+  @override
+  Future<void> hideScreen(bool on) async => hidden = on;
   @override
   Future<void> share(String name, String mime, String content) async => shared.add('$name\n$content');
 }

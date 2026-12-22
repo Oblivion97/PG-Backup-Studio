@@ -7,22 +7,178 @@ import 'core/store.dart';
 import 'ui/kit.dart';
 import 'ui/lists.dart';
 import 'ui/query.dart';
+import 'ui/settings.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   LicenseRegistry.addLicense(() async* {
     yield LicenseEntryWithLineBreaks(const ['Inter', 'JetBrains Mono'], await rootBundle.loadString('fonts/OFL.txt'));
   });
-  SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(statusBarIconBrightness: Brightness.light, statusBarBrightness: Brightness.dark, systemNavigationBarColor: C.panel));
-  final app = AppState(await Store.open(const Native()));
-  runApp(StudioApp(app));
+  final store = await Store.open(const Native());
+  if (store.hideScreen && store.native.canProtect) await store.native.hideScreen(true).catchError((_) {});
+  runApp(StudioApp(AppState(store)));
 }
 
-class StudioApp extends StatelessWidget {
+class StudioApp extends StatefulWidget {
   const StudioApp(this.app, {super.key});
   final AppState app;
+
+  /// The app locks when it was left for this long.
+  @visibleForTesting
+  static Duration lockAfter = const Duration(minutes: 1);
+
   @override
-  Widget build(BuildContext context) => MaterialApp(title: 'PG Backup Studio', debugShowCheckedModeBanner: false, navigatorKey: app.navigator, theme: theme(), home: Home(app));
+  State<StudioApp> createState() => _StudioAppState();
+}
+
+class _StudioAppState extends State<StudioApp> with WidgetsBindingObserver {
+  AppState get app => widget.app;
+  Store get store => app.store;
+  late bool locked = store.appLock && store.native.canProtect;
+  String? lockError;
+  DateTime? _left;
+
+  @override
+  void initState() {
+    super.initState();
+    applyLook(store, WidgetsBinding.instance.platformDispatcher.platformBrightness);
+    // Before the Navigator, so that Back cannot reach the screens under the lock.
+    WidgetsBinding.instance.addObserver(this);
+    app.addListener(_look);
+    WidgetsBinding.instance.addPostFrameCallback((_) => locked ? _unlock() : _reopen());
+  }
+
+  @override
+  void dispose() {
+    app.removeListener(_look);
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  // ---------------------------------------------------------------- colours
+
+  @override
+  void didChangePlatformBrightness() => _look();
+
+  void _look() {
+    if (!applyLook(store, WidgetsBinding.instance.platformDispatcher.platformBrightness)) return;
+    // Every widget reads the colours while it builds, constant ones too, so all of them build again.
+    void again(Element e) {
+      e.markNeedsBuild();
+      e.visitChildren(again);
+    }
+
+    again(context as Element);
+  }
+
+  // ---------------------------------------------------------------- the app lock
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused) {
+      if (!app.asking) _left ??= DateTime.now();
+    } else if (state == AppLifecycleState.resumed) {
+      final left = _left;
+      _left = null;
+      if (left == null || locked || !store.appLock || !store.native.canProtect) return;
+      if (DateTime.now().difference(left) < StudioApp.lockAfter) return;
+      FocusManager.instance.primaryFocus?.unfocus();
+      setState(() => locked = true);
+      _unlock();
+    }
+  }
+
+  @override
+  Future<bool> didPopRoute() async {
+    if (!locked) return false;
+    await SystemNavigator.pop();
+    return true;
+  }
+
+  Future<void> _unlock() async {
+    if (app.asking) return;
+    app.asking = true;
+    String? error;
+    var ok = false;
+    try {
+      // Removing the screen lock takes the PIN, so whoever did it may open the app.
+      ok = !await store.native.hasScreenLock() || await store.native.confirmOwner('Unlock PG Backup Studio');
+    } catch (e) {
+      error = 'The phone could not check it: $e';
+    } finally {
+      app.asking = false;
+    }
+    if (!mounted) return;
+    setState(() {
+      locked = !ok;
+      lockError = error;
+    });
+    if (ok) _reopen();
+  }
+
+  bool _opened = false;
+
+  /// Once per start.
+  void _reopen() {
+    if (_opened) return;
+    _opened = true;
+    final last = store.servers.where((s) => s.id == store.lastServer).firstOrNull;
+    if (store.reopen && last != null) connectTo(app.navigator.currentContext!, app, last);
+  }
+
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+    title: 'PG Backup Studio',
+    debugShowCheckedModeBanner: false,
+    navigatorKey: app.navigator,
+    theme: theme(),
+    themeAnimationDuration: Duration.zero,
+    builder: (context, child) => AnnotatedRegion(
+      value: barStyle(dark: C.now.isDark),
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          ExcludeFocus(
+            excluding: locked,
+            child: ExcludeSemantics(excluding: locked, child: child!),
+          ),
+          if (locked) LockScreen(lockError, _unlock),
+        ],
+      ),
+    ),
+    home: Home(app),
+  );
+}
+
+class LockScreen extends StatelessWidget {
+  const LockScreen(this.error, this.onUnlock, {super.key});
+  final String? error;
+  final VoidCallback onUnlock;
+  @override
+  Widget build(BuildContext context) => AnnotatedRegion(
+    value: barStyle(dark: C.now.isDark),
+    child: Scaffold(
+      body: Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(28),
+          child: Column(
+            children: [
+              Icon(Icons.lock_outline, size: 40, color: C.dim),
+              const SizedBox(height: 14),
+              const Text(
+                'PG Backup Studio is locked',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 19, fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(height: 18),
+              ErrorLine(error),
+              Btn.main('Unlock', onUnlock),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
 }
 
 class Home extends StatelessWidget {
@@ -34,6 +190,7 @@ class Home extends StatelessWidget {
     (Nav.tables, 'Tables', Icons.table_chart_outlined),
     (Nav.saved, 'Saved', Icons.bookmark_border),
     (Nav.servers, 'Servers', Icons.dns_outlined),
+    (Nav.settings, 'Settings', Icons.settings_outlined),
   ];
 
   @override
@@ -59,7 +216,10 @@ class Home extends StatelessWidget {
             )
           else if (typing && roomAboveKeyboard(context) < 480)
             // Only the colour of the server stays, so it is clear where a query runs.
-            Container(color: envColor(s.env), height: MediaQuery.paddingOf(context).top + 4)
+            AnnotatedRegion(
+              value: barStyle(dark: true),
+              child: Container(color: envColor(s.env), height: MediaQuery.paddingOf(context).top + 4),
+            )
           else
             TopBar(
               title: s.database,
@@ -79,7 +239,7 @@ class Home extends StatelessWidget {
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          const Text('Connect to a server first.', style: TextStyle(color: C.dim)),
+                          Text('Connect to a server first.', style: TextStyle(color: C.dim)),
                           const SizedBox(height: 12),
                           Btn.main('Servers', () => app.update(() => app.nav = Nav.servers)),
                         ],
@@ -91,6 +251,7 @@ class Home extends StatelessWidget {
                     Nav.tables => TablesPage(app),
                     Nav.saved => SavedPage(app),
                     Nav.servers => ServersPage(app),
+                    Nav.settings => SettingsPage(app),
                   },
           ),
           if (showNav && !low) _navBar(false),
@@ -124,7 +285,7 @@ class Home extends StatelessWidget {
             child: InkWell(
               onTap: () => app.update(() => app.nav = n),
               child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 6),
+                padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 6),
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   mainAxisSize: MainAxisSize.min,
@@ -149,7 +310,7 @@ class Home extends StatelessWidget {
     return Container(
       decoration: BoxDecoration(
         color: C.panel,
-        border: side ? const Border(right: BorderSide(color: C.line)) : const Border(top: BorderSide(color: C.line)),
+        border: side ? Border(right: BorderSide(color: C.line)) : Border(top: BorderSide(color: C.line)),
       ),
       child: SafeArea(
         top: side,
@@ -157,11 +318,18 @@ class Home extends StatelessWidget {
         child: side
             ? SizedBox(
                 width: 76,
-                child: SingleChildScrollView(
-                  child: Column(
-                    children: [
-                      for (final i in items) SizedBox(height: 74, child: Column(children: [i])),
-                    ],
+                // All tabs in view on a low screen; very low ones scroll.
+                child: LayoutBuilder(
+                  builder: (context, box) => SingleChildScrollView(
+                    child: Column(
+                      children: [
+                        for (final i in items)
+                          SizedBox(
+                            height: (box.maxHeight / items.length).clamp(58, 74),
+                            child: Column(children: [i]),
+                          ),
+                      ],
+                    ),
                   ),
                 ),
               )
