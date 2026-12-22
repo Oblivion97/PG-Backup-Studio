@@ -10,16 +10,17 @@ straight to the database; no computer is involved.
 | Branch | Holds |
 |---|---|
 | `pc` | The desktop app |
-| `android` | The shared phone code (`mobile/lib`, `mobile/test`) and `mobile/android` |
-| `ios` | Everything in `android`, plus `mobile/ios` |
+| `mobile` | The phone app for Android and iPhone |
 
-Change shared code on `android`, then merge it into `ios`: `git switch ios && git merge android`.
+The older branches `android` and `ios` ended when `mobile` joined them; work goes on in `mobile` only.
+What is still missing on each phone is in [PENDING.md](PENDING.md).
 
 ## Layout
 
 - `lib/pg`: the PostgreSQL protocol, SQL tools, the console session and the catalog
 - `lib/core`: table edits, suggestions, storage, finding the table row behind a result
 - `lib/ui`, `lib/app.dart`: the screens and their state
+- `android`, `ios`: only what each phone does differently: passwords, sharing files, app lock, tilt, VPN
 
 ## Settings
 
