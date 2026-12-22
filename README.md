@@ -69,6 +69,8 @@ address to open. Data is kept in `~/.config/PG Backup Studio`.
 - Partial backups per table: full data, only the latest N rows, or structure only. A filterable list shows every
   table with its size; show 10 to 1000 tables per page, and filter to the Full, Latest N or Schema only tables.
 - A selection summary counts the tables for each option and lists them by name; click a count to filter the list.
+- **Export…** saves the mode, schemas and every table's option to a `.json` file; **Import…** applies such a file, also in
+  another database. Tables with the same schema and name get their saved option; the rest are listed and stay unchanged.
 - "Functions only" mode: one `.sql` file per function or procedure.
 - Pre-check before a backup: permissions, table sizes, and whether "latest N" can use an index.
 - Background jobs with live progress, a log, cancel, and a speed limit.
