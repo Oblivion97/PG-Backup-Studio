@@ -63,6 +63,7 @@ class FortiTunnel(
     private var tun: ParcelFileDescriptor? = null
     private var tunOut: FileOutputStream? = null
     @Volatile private var heard = now()
+    @Volatile private var frames = 0
 
     /** One PPP protocol: our request until it is accepted, and theirs. */
     private inner class Talk(val protocol: Int, val wish: LinkedHashMap<Int, ByteArray>) {
@@ -98,8 +99,15 @@ class FortiTunnel(
             if (ended) return
             ended = true
         }
+        val stage = when {
+            tun != null -> ""
+            raw?.isConnected != true -> " (Tunnel step 1: connect)"
+            !lcp.open -> " (Tunnel step 2: link, ours ${lcp.ours}, theirs ${lcp.theirs}, frames $frames)"
+            !ipcp.open -> " (Tunnel step 3: address, ours ${ipcp.ours}, theirs ${ipcp.theirs}, frames $frames)"
+            else -> " (Tunnel step 4: Android)"
+        }
         clean()
-        down(why)
+        down(why + stage)
     }
 
     private fun clean() {
@@ -137,7 +145,7 @@ class FortiTunnel(
         } catch (e: EOFException) {
             fail("The VPN server ended the connection.")
         } catch (e: IOException) {
-            fail(e.message?.takeIf { e is Refused } ?: "The connection to the VPN server was lost.")
+            fail(e.message?.takeIf { e is Refused } ?: "The connection to the VPN server was lost${if (tun == null) ": ${e.message}" else ""}.")
         } catch (e: Exception) {
             fail("The VPN stopped: ${e.message ?: e.javaClass.simpleName}")
         }
@@ -212,6 +220,7 @@ class FortiTunnel(
             val frame = ByteArray(size)
             fill(input, frame, size)
             heard = now()
+            frames++
             take(frame)
         }
     }

@@ -45,6 +45,12 @@ void main() {
       await p.tap('Trust this certificate');
       await p.until(() => p.sees('did not accept'), 'the second question');
       expect(p.sees('Status 405'), isTrue);
+      await p.type('Password', 'p&ss');
+      bool hidden() => t.widget<EditableText>(find.descendant(of: find.bySemanticsLabel('Password').last, matching: find.byType(EditableText))).obscureText;
+      expect(hidden(), isTrue);
+      await t.tap(find.byTooltip('Show the password'));
+      await t.pump();
+      expect(hidden(), isFalse);
       await p.shot('network-wrong');
       await p.type('Password', 'p&ss wörd+1');
       await p.tap('Connect', last: true);

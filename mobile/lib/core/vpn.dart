@@ -42,6 +42,9 @@ class VpnProfile {
       if (parseGateway(g) case final x?) VpnProfile(id: id, name: name, kind: kind, host: x.host, port: x.port ?? port, user: user, realm: realm, pin: pin),
   ];
 
+  /// The further servers, with a port only where it is not [port].
+  List<String> get others => [for (final g in gateways.skip(1)) g.port == port ? g.host : '${g.host}:${g.port}'];
+
   VpnProfile withPin(String? pin) => VpnProfile(id: id, name: name, kind: kind, host: host, port: port, more: more, user: user, realm: realm, pin: pin);
 
   Map<String, Object?> toJson() => {'id': id, 'name': name, 'kind': kind.name, 'host': host, 'port': port, 'more': more, 'user': user, 'realm': realm, 'pin': pin};
@@ -227,19 +230,92 @@ class Challenge {
   final bool push;
 }
 
+/// One HTTP answer. Dart's own client is too strict here: a FortiGate writes spaces behind the
+/// length of a chunk ("12d5  "), and the client then gives up.
+class HttpAnswer {
+  HttpAnswer(this.status, this.headers, this.body);
+  final int status;
+  final List<(String, String)> headers;
+  final List<int> body;
+  static const limit = 2000000;
+
+  List<String> all(String name) => [
+    for (final (k, v) in headers)
+      if (k == name) v,
+  ];
+
+  static Future<HttpAnswer> from(Stream<List<int>> input) async {
+    final raw = <int>[];
+    try {
+      await for (final part in input) {
+        raw.addAll(part);
+        if (raw.length > limit) throw const FormatException('it is too long.');
+        final a = read(raw, ended: false);
+        if (a != null) return a;
+      }
+    } on IOException {
+      // Some gateways just drop the connection when they are done.
+      if (raw.isEmpty) rethrow;
+    }
+    return read(raw, ended: true) ?? (throw FormatException(raw.isEmpty ? 'it is empty.' : 'it stops too early.'));
+  }
+
+  /// Null while something is missing.
+  static HttpAnswer? read(List<int> raw, {required bool ended}) {
+    int line(int from) {
+      for (var i = from; i + 1 < raw.length; i++) {
+        if (raw[i] == 13 && raw[i + 1] == 10) return i;
+      }
+      return -1;
+    }
+
+    var at = 0;
+    final head = <String>[];
+    while (true) {
+      final end = line(at);
+      if (end < 0) return null;
+      final l = latin1.decode(raw.sublist(at, end));
+      at = end + 2;
+      if (l.isEmpty) break;
+      head.add(l);
+    }
+    final status = head.isEmpty ? null : int.tryParse(RegExp(r'^HTTP/1\.\d (\d{3})').firstMatch(head.first)?[1] ?? '');
+    if (status == null) throw const FormatException('it is not HTTP.');
+    final a = HttpAnswer(status, [
+      for (final l in head.skip(1))
+        if (l.indexOf(':') case final i when i > 0) (l.substring(0, i).trim().toLowerCase(), l.substring(i + 1).trim()),
+    ], []);
+    if (status == 204 || status == 304) return a;
+    if (a.all('transfer-encoding').any((v) => v.toLowerCase().contains('chunked'))) {
+      while (true) {
+        final end = line(at);
+        if (end < 0) return null;
+        final size = int.tryParse(latin1.decode(raw.sublist(at, end)).split(';').first.trim(), radix: 16);
+        if (size == null || size < 0 || size > limit) throw const FormatException('a length in it is wrong.');
+        at = end + 2;
+        if (size == 0) return a;
+        if (raw.length < at + size + 2) return null;
+        a.body.addAll(raw.getRange(at, at + size));
+        at += size + 2;
+      }
+    }
+    final size = int.tryParse(a.all('content-length').firstOrNull ?? '');
+    if (size != null ? raw.length < at + size : !ended) return null;
+    a.body.addAll(raw.getRange(at, size == null ? raw.length : at + size));
+    return a;
+  }
+}
+
 /// One sign-in to a FortiGate. The protocol is described by the OpenConnect project.
 class FortiLogin {
-  FortiLogin(this.p, {String? user}) : user = user ?? p.user {
-    _http
-      ..connectionTimeout = const Duration(seconds: 15)
-      ..findProxy = ((_) => 'DIRECT')
-      ..userAgent = 'Mozilla/5.0 SV1'
-      ..autoUncompress = true
-      ..connectionFactory = (uri, _, _) async => ConnectionTask.fromSocket(_dial(), () {});
-  }
+  FortiLogin(this.p, {String? user, this.step}) : user = user ?? p.user;
   final VpnProfile p;
   final String user;
-  final _http = HttpClient();
+
+  /// Hears what was asked and how the gateway answered, without anything secret.
+  final void Function(String)? step;
+  Socket? _open;
+  bool _closed = false;
   static const _check = '/remote/logincheck';
 
   /// SHA-256 of the certificate in use. The tunnel accepts only the same one.
@@ -265,27 +341,38 @@ class FortiLogin {
       return await () async {
         final uri = Uri(scheme: 'https', host: p.host, port: p.port).resolve(path);
         if (uri.host.toLowerCase() != p.host.toLowerCase() || uri.port != p.port || uri.scheme != 'https') throw VpnError('The VPN pointed to another address, ${uri.host}.');
-        final req = await _http.openUrl(form == null ? 'GET' : 'POST', uri);
-        req.followRedirects = false;
-        if (cookie != null) req.headers.set('Cookie', 'SVPNCOOKIE=$cookie');
-        if (form != null) {
-          final body = utf8.encode([for (final f in form.entries) '${Uri.encodeComponent(f.key)}=${Uri.encodeComponent(f.value)}'].join('&'));
-          req.headers.set('Content-Type', 'application/x-www-form-urlencoded');
-          req.contentLength = body.length;
-          req.add(body);
-        }
-        final res = await req.close();
-        final body = <int>[];
-        await for (final part in res) {
-          body.addAll(part);
-          if (body.length > 2000000) throw VpnError('The VPN sent too much.');
+        final body = form == null ? null : utf8.encode([for (final f in form.entries) '${Uri.encodeComponent(f.key)}=${Uri.encodeComponent(f.value)}'].join('&'));
+        final s = _open = await _dial();
+        final HttpAnswer a;
+        try {
+          if (_closed) throw VpnError('Cancelled.');
+          s.add(
+            ascii.encode(
+              [
+                '${body == null ? 'GET' : 'POST'} ${uri.path}${uri.hasQuery ? '?${uri.query}' : ''} HTTP/1.1',
+                'Host: ${p.host}:${p.port}',
+                'User-Agent: Mozilla/5.0 SV1',
+                'Accept: */*',
+                if (cookie != null) 'Cookie: SVPNCOOKIE=$cookie',
+                if (body != null) ...['Content-Type: application/x-www-form-urlencoded', 'Content-Length: ${body.length}'],
+                'Connection: close',
+                '\r\n',
+              ].join('\r\n'),
+            ),
+          );
+          if (body != null) s.add(body);
+          a = await HttpAnswer.from(s);
+        } finally {
+          s.destroy();
         }
         String? found;
-        for (final h in res.headers['set-cookie'] ?? const <String>[]) {
+        for (final h in a.all('set-cookie')) {
           final v = RegExp(r'^\s*SVPNCOOKIE=([^;\s]+)').firstMatch(h)?[1];
           if (v != null) found = v;
         }
-        return (status: res.statusCode, body: utf8.decode(body, allowMalformed: true), cookie: found, location: res.headers.value('location'));
+        final r = (status: a.status, body: utf8.decode(a.body, allowMalformed: true), cookie: found, location: a.all('location').firstOrNull);
+        step?.call('${uri.path}: ${_details(r)}${found == null ? '' : '; signed in'}');
+        return r;
       }().timeout(wait);
     } on TimeoutException {
       throw seen == null ? Unreachable('${p.host} did not answer in time.') : VpnError('${p.host} took too long to answer.');
@@ -293,13 +380,17 @@ class FortiLogin {
       throw VpnError('${p.host} answered, but not with a secure connection. Check the port.');
     } on SocketException catch (e) {
       throw Unreachable(e.message.contains('lookup') ? 'There is no address for ${p.host}. Check the name and your internet connection.' : '${p.host} cannot be reached on port ${p.port}.');
-    } on HttpException {
-      throw VpnError('${p.host} ended the connection.');
+    } on FormatException catch (e) {
+      throw VpnError('${p.host} gave an answer that cannot be read: ${e.message}');
     }
   }
 
   /// Null when signed in; otherwise what the gateway asks next.
-  Future<Challenge?> start(String password) async => _read(await _send(_check, form: {'username': user, 'credential': password, 'realm': p.realm, 'ajax': '1', 'just_logged_in': '1'}), first: true);
+  Future<Challenge?> start(String password) async {
+    // The same order as FortiClient. The page itself is not needed.
+    await _send(p.realm.isEmpty ? '/remote/login' : '/remote/login?realm=${Uri.encodeQueryComponent(p.realm)}');
+    return _read(await _send(_check, form: {'username': user, 'credential': password, 'realm': p.realm, 'ajax': '1', 'just_logged_in': '1'}), first: true);
+  }
 
   /// An empty [code] asks for approval in the FortiToken app, when the challenge offers it.
   Future<Challenge?> answer(Challenge c, String code) async {
@@ -400,6 +491,8 @@ class FortiLogin {
   static String _plain(String s) => s.replaceAll('&quot;', '"').replaceAll('&#39;', "'").replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&amp;', '&');
 
   Future<FortiConfig> config() async {
+    // Asks for a tunnel. Some gateways refuse the next steps without it.
+    await _send('/remote/fortisslvpn');
     final r = await _send('/remote/fortisslvpn_xml');
     if (r.status != 200 || !r.body.contains('<sslvpn-tunnel')) {
       throw VpnError('Signed in, but the VPN offers no tunnel for this account.', _details(r));
@@ -407,7 +500,10 @@ class FortiLogin {
     return FortiConfig.parse(r.body);
   }
 
-  void close() => _http.close(force: true);
+  void close() {
+    _closed = true;
+    _open?.destroy();
+  }
 }
 
 // ------------------------------------------------------------------ the connection
@@ -430,6 +526,7 @@ class Vpn {
       active = null;
       note = null;
       error = why.isEmpty ? null : why;
+      if (why.isNotEmpty) steps.add(why);
       changed(why.isEmpty ? 'VPN disconnected' : why);
     });
   }
@@ -441,6 +538,9 @@ class Vpn {
   VpnPhase phase = VpnPhase.off;
   VpnProfile? active;
   String? error, note, details;
+
+  /// What happened since the last Connect, for finding out why a VPN does not work. Holds nothing secret.
+  final steps = <String>[];
 
   /// The running VPN carries the other apps too. The setting counts from the next connection on.
   bool wholePhone = false;
@@ -454,6 +554,7 @@ class Vpn {
     phase = VpnPhase.connecting;
     active = p;
     error = note = details = null;
+    steps.clear();
     changed();
     try {
       if (!await store.native.vpnPrepare()) throw VpnError('Android needs your permission to start a VPN.');
@@ -465,13 +566,18 @@ class Vpn {
       note = await store.native.vpnStart({'kind': p.kind.name, 'name': p.name, 'wholePhone': wholePhone, ...args});
       if (run != _run) return;
       phase = VpnPhase.on;
+      steps.add('The tunnel is up.');
     } on VpnError catch (e) {
       if (run == _run) {
         error = e.message;
         details = e.details;
+        steps.add(e.message);
       }
     } catch (e) {
-      if (run == _run) error = '$e';
+      if (run == _run) {
+        error = '$e';
+        steps.add('$e');
+      }
     } finally {
       _login?.close();
       _login = null;
@@ -502,7 +608,8 @@ class Vpn {
       }
       final all = p.gateways, g = all[at];
       _login?.close();
-      final login = _login = FortiLogin(g, user: user);
+      final login = _login = FortiLogin(g, user: user, step: (s) => steps.add(s));
+      steps.add('Server ${at + 1} of ${all.length}, port ${g.port}');
       try {
         var c = await login.start(password);
         while (c != null) {
@@ -512,6 +619,7 @@ class Vpn {
           c = await login.answer(c, code);
         }
         final f = await login.config();
+        steps.add('Settings read: ${f.routes.length} networks, ${f.dns.length} name servers. Starting the tunnel.');
         return {'host': g.host, 'port': g.port, 'pin': login.seen, 'cookie': login.cookie, 'address': f.address, 'dns': f.dns, 'domains': f.domains, 'routes': f.routes, 'everything': f.everything};
       } on WrongPassword catch (e) {
         if (run != _run) return null;
@@ -519,9 +627,11 @@ class Vpn {
         wrong = true;
       } on Unreachable catch (e) {
         if (run != _run) return null;
+        steps.add(e.message);
         if (++at == all.length) throw all.length == 1 ? e : VpnError('None of the ${all.length} servers can be reached. ${e.message}');
       } on UnknownCertificate catch (e) {
         if (run != _run) return null;
+        steps.add('The certificate had to be confirmed.');
         if (!await ask.trust(g, e) || run != _run) return null;
         // Gateways of one VPN can have different certificates.
         p = active = p.withPin(p.more.isEmpty || p.pin == null ? e.sha256 : '${p.pin},${e.sha256}');

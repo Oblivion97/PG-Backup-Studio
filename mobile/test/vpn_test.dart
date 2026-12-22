@@ -22,8 +22,27 @@ void main() {
     expect(parseGateways('a.example;b c'), isNull);
     final p = VpnProfile(id: 'v', name: 'n', kind: VpnKind.fortinet, host: 'a.example', port: 50443, more: 'b.example:443;c.example', user: 'u', pin: 'x');
     expect([for (final g in VpnProfile.fromJson(p.toJson().cast())!.gateways) '${g.host}:${g.port}/${g.user}/${g.pin}'], ['a.example:50443/u/x', 'b.example:443/u/x', 'c.example:50443/u/x']);
+    // A port is shown only where it differs. Version 0.5.2 saved it always.
+    expect(p.others, ['b.example:443', 'c.example']);
+    expect(VpnProfile(id: 'v', name: 'n', kind: VpnKind.fortinet, host: 'a.example', port: 50443, more: 'b.example:50443').others, ['b.example']);
     // Saved by version 0.5.0.
     expect(VpnProfile.fromJson(p.toJson().cast<String, dynamic>()..remove('more'))!.gateways.length, 1);
+  });
+
+  test('answers as a FortiGate writes them', () async {
+    final page = 'HTTP/1.1 200 OK\r\nSet-Cookie:  SVPNCOOKIE=; path=/;\r\nSet-Cookie: SVPNCOOKIE=ab+/=1; path=/\r\nTransfer-Encoding: chunked\r\n\r\n5  \r\nhello\r\n1 \r\n!\r\n0\r\n\r\n'.codeUnits;
+    final a = await HttpAnswer.from(
+      Stream.fromIterable([
+        for (final b in page) [b],
+      ]),
+    );
+    expect((a.status, String.fromCharCodes(a.body), a.all('set-cookie').length), (200, 'hello!', 2));
+    HttpAnswer? read(String t, [bool ended = true]) => HttpAnswer.read(t.codeUnits, ended: ended);
+    expect(read('HTTP/1.1 302 Found\r\nLocation: /x\r\nContent-Length: 0\r\n\r\n', false)!.all('location'), ['/x']);
+    expect(String.fromCharCodes(read('HTTP/1.0 200 OK\r\n\r\nabc')!.body), 'abc');
+    expect(read('HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nabc'), isNull);
+    expect(() => read('SSH-2.0-x\r\n\r\n'), throwsFormatException);
+    expect(() => read('HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nxyz\r\n'), throwsFormatException);
   });
 
   test('networks', () {

@@ -8,6 +8,7 @@ import '../app.dart';
 import '../core/store.dart';
 import '../core/vpn.dart';
 import 'kit.dart';
+import 'settings.dart' show appVersion;
 
 class NetworkPage extends StatelessWidget {
   const NetworkPage(this.app, {super.key, required this.button, required this.onDone});
@@ -41,16 +42,8 @@ class NetworkPage extends StatelessWidget {
                     Btn.soft('Add VPN', () => openVpn(context, app, null)),
                     const SizedBox(height: 14),
                     ErrorLine(v.error),
-                    if (v.error != null && v.details != null) ...[
-                      SelectableText('The gateway said: ${v.details}', style: dim14),
-                      Align(
-                        alignment: Alignment.centerLeft,
-                        child: LinkBtn('Copy the details', () {
-                          Clipboard.setData(ClipboardData(text: '${v.error}\n${v.details}'));
-                          app.say('Copied. It holds no password.');
-                        }),
-                      ),
-                    ],
+                    if (v.error != null && v.details != null) SelectableText('The gateway said: ${v.details}', style: dim14),
+                    if (v.phase != VpnPhase.connecting && v.steps.isNotEmpty) Align(alignment: Alignment.centerLeft, child: LinkBtn('Show the steps', () => _showSteps(context, app))),
                     if (on && v.note != null)
                       Padding(
                         padding: const EdgeInsets.only(bottom: 10),
@@ -223,11 +216,7 @@ Future<bool> _askTrust(BuildContext context, VpnProfile p, UnknownCertificate e)
 
 void openVpn(BuildContext context, AppState app, VpnProfile? old) {
   final name = TextEditingController(text: old?.name);
-  final hosts = [
-    TextEditingController(text: old?.host),
-    for (final g in (old?.more ?? '').split(';'))
-      if (g.isNotEmpty) TextEditingController(text: g),
-  ];
+  final hosts = [TextEditingController(text: old?.host), for (final g in old?.others ?? const <String>[]) TextEditingController(text: g)];
   final seen = <TextEditingController, int>{for (final c in hosts) c: c.text.length};
   final port = TextEditingController(text: '${old?.port ?? 443}');
   final user = TextEditingController(text: old?.user), realm = TextEditingController(text: old?.realm), pw = TextEditingController(), conf = TextEditingController();
@@ -353,7 +342,7 @@ void openVpn(BuildContext context, AppState app, VpnProfile? old) {
           if (bad != null) return set(() => error = bad);
           final g = all.first!, first = g.port ?? n!;
           // A port typed with one of the other servers counts for that server only.
-          final more = [for (final x in all.skip(1)) '${x!.host}:${x.port ?? n!}'].join(';');
+          final more = [for (final x in all.skip(1)) (x!.port ?? n!) == first ? x.host : '${x.host}:${x.port ?? n!}'].join(';');
           p = VpnProfile(
             id: id,
             name: name.text.trim().isEmpty ? g.host : name.text.trim(),
@@ -364,7 +353,7 @@ void openVpn(BuildContext context, AppState app, VpnProfile? old) {
             user: keep ? user.text.trim() : '',
             realm: realm.text.trim().isEmpty ? g.realm : realm.text.trim(),
             // The accepted certificates belong to the servers.
-            pin: old != null && old.host == g.host && old.port == first && old.more == more ? old.pin : null,
+            pin: old != null && old.host == g.host && old.port == first && old.others.join(';') == more ? old.pin : null,
           );
           secret = pw.text.isEmpty ? null : pw.text;
         } else {
@@ -400,3 +389,24 @@ void openNetworks(BuildContext context, AppState app) => Navigator.of(context).p
     builder: (context) => NetworkPage(app, button: 'Done', onDone: () => Navigator.pop(context)),
   ),
 );
+
+/// Every step of the last try, to send to someone who can help.
+Future<void> _showSteps(BuildContext context, AppState app) {
+  final text = ['PG Studio Mobile $appVersion', for (final (i, s) in app.vpn.steps.indexed) '${i + 1}. $s'].join('\n');
+  return openSheet<void>(
+    context,
+    'Steps of the last try',
+    (context, _) => [
+      Text('No password, user name or address of a server is in here.', style: dim14),
+      const SizedBox(height: 10),
+      SelectableText(text, style: const TextStyle(fontSize: 14, height: 1.5)),
+    ],
+    foot: (context, _) => [
+      Btn.main('Copy', () {
+        Clipboard.setData(ClipboardData(text: text));
+        Navigator.pop(context);
+        app.say('Copied');
+      }),
+    ],
+  );
+}

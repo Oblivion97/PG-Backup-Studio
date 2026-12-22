@@ -467,6 +467,29 @@ class Segments extends StatelessWidget {
   }
 }
 
+/// Shows a password while the eye is on. Every new form starts hidden.
+class _Eye extends StatefulWidget {
+  const _Eye(this.build);
+  final Widget Function(bool hidden, Widget eye) build;
+
+  @override
+  State<_Eye> createState() => _EyeState();
+}
+
+class _EyeState extends State<_Eye> {
+  bool hidden = true;
+
+  @override
+  Widget build(BuildContext context) => widget.build(
+    hidden,
+    IconButton(
+      tooltip: hidden ? 'Show the password' : 'Hide the password',
+      onPressed: () => setState(() => hidden = !hidden),
+      icon: Icon(hidden ? Icons.visibility_outlined : Icons.visibility_off_outlined, size: 20, color: C.dim),
+    ),
+  );
+}
+
 class Field extends StatelessWidget {
   const Field(
     this.label, {
@@ -494,7 +517,9 @@ class Field extends StatelessWidget {
   final int lines;
 
   @override
-  Widget build(BuildContext context) => Column(
+  Widget build(BuildContext context) => secret ? _Eye((hidden, eye) => _build(hidden, eye)) : _build(false, null);
+
+  Widget _build(bool hidden, Widget? eye) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
       if (label.isNotEmpty)
@@ -523,7 +548,8 @@ class Field extends StatelessWidget {
           onChanged: onChanged,
           enabled: enabled,
           autofocus: autofocus,
-          obscureText: secret,
+          obscureText: hidden,
+          enableIMEPersonalizedLearning: !secret,
           minLines: secret ? 1 : lines,
           maxLines: secret ? 1 : (lines > 1 ? lines + 3 : 1),
           autocorrect: !code,
@@ -536,6 +562,7 @@ class Field extends StatelessWidget {
           decoration: InputDecoration(
             isDense: true,
             hintText: hint,
+            suffixIcon: eye,
             hintStyle: TextStyle(color: C.faint),
             filled: true,
             fillColor: enabled ? C.bg : C.panel,
