@@ -11,6 +11,9 @@ Spec: `.claude/commands/pg-backup-studio.md` · Design: `docs/ARCHITECTURE.md` �
 http://127.0.0.1:8000 and goes through ARCHITECTURE §13.7 items 4–12 (the Chrome extension was not connected,
 so Claude could not click through it). Then mark Step 6 done and start Step 7.
 
+**Added 2026-12-22 (user request), v0.19.0:** Export… / Import… of the backup selection (mode, schemas, table options) as a
+`.json` file, in `static/backup.js`. Tables match by schema and name. Tests: `tests/test_selection_export.py` (Node.js).
+
 **Added 2026-10-28 (user request, built directly):**
 - Backup panel lists **every table** (no "large tables only" default): 100 per page, filter, show All / Large /
   Not full, sort by size or name, tick tables (or "select all matching") and set Full / Latest N / Schema only

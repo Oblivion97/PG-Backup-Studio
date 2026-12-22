@@ -60,7 +60,8 @@ function tablesCard(b) {
   const c = b.check;
   const card = el('div', { class: 'card' });
   const head = el('div', { class: 'card-h' }, el('h2', { text: 'Tables and data options' }),
-    c ? el('span', { class: 'desc', text: `${fmt.plural(c.tables.length, 'table')} · ${c.tables.filter((t) => t.large).length} large` }) : null);
+    c ? el('span', { class: 'desc', text: `${fmt.plural(c.tables.length, 'table')} · ${c.tables.filter((t) => t.large).length} large` }) : null,
+    c ? el('div', { class: 'grow' }) : null, c ? selectionButtons(b) : null);
   card.appendChild(head);
   if (!c) { card.appendChild(el('div', { class: 'loading' }, el('span', { class: 'spin' }), 'Waiting for the check…')); return card; }
   if (!c.tables.length) { card.appendChild(el('div', { class: 'empty' }, el('p', { text: 'No tables in the selected schemas.' }))); return card; }
@@ -275,4 +276,146 @@ function tableTile(b, t, schemaMode, redraw) {
     el('div', { class: 'row', style: 'gap: 8px; min-width: 0' }, p.pick, p.name),
     el('div', { class: 'subtle', title: p.sizeTitle }, ...p.size, ' · ', p.rowsText),
     ...p.option);
+}
+
+/* ---------- export / import of the selection: mode, schemas and the data option of every table, as a .json file ---------- */
+
+const SELECTION_FORMAT = 'pg-backup-studio-selection';
+const SELECTION_MODES = ['full', 'schema', 'data'];
+
+function selectionButtons(b) {
+  const file = el('input', { type: 'file', accept: '.json,application/json', style: 'display:none', 'aria-label': 'Selection file' });
+  file.onchange = () => { const f = file.files[0]; file.value = ''; if (f) importSelectionFile(b, f); };
+  const off = b.checking || b.starting;
+  return el('div', { class: 'row', style: 'gap: 8px' },
+    el('button', { class: 'btn sm', type: 'button', disabled: off, title: 'Save the mode, schemas and table options to a file', onclick: () => exportSelection(b) }, icon('backup'), 'Export…'),
+    el('button', { class: 'btn sm', type: 'button', disabled: off, title: 'Apply a saved selection to the tables of this database', onclick: () => file.click() }, icon('restore'), 'Import…'), file);
+}
+
+/** The file's content. Every table is listed, the "full" ones too, so an import can also set a table back to full. */
+function selectionDocument(b) {
+  return {
+    format: SELECTION_FORMAT, version: 1, exported_at: new Date().toISOString(), database: b.db, mode: b.mode,
+    schemas: b.schemasAll.map((name) => ({ name, selected: b.schemas.has(name) })),
+    tables: b.check.tables.filter((t) => b.schemas.has(t.schema)).map((t) => {
+      const k = tkey(t.schema, t.name);
+      const o = b.opts.get(k) || { data: 'full' };
+      const row = { schema: t.schema, table: t.name, data: o.data };
+      if (o.data === 'latest') { row.order_by = o.order_by; row.limit = Number(o.limit); }
+      if (b.sel.has(k)) row.ticked = true;
+      return row;
+    }),
+  };
+}
+
+/** <database>_<server>_<YYYY-MM-DD_HHMMSS>.json in local time; characters a file name cannot hold become "-". */
+function selectionFileName(db, serverName, at) {
+  const safe = (v) => v.replace(/[<>:"/\\|?*\u0000-\u001f]+/g, '-').trim().replace(/\s+/g, '-').slice(0, 80);
+  const two = (n) => String(n).padStart(2, '0');
+  const day = `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())}`;
+  return `${safe(db)}_${safe(serverName)}_${day}_${two(at.getHours())}${two(at.getMinutes())}${two(at.getSeconds())}.json`;
+}
+
+/** Check a parsed file; returns { database, mode, schemas: Map(name → selected), tables: Map(key → option) } or throws. */
+function readSelection(doc) {
+  if (!doc || typeof doc !== 'object' || doc.format !== SELECTION_FORMAT) throw new Error('This is not a table selection exported by PG Backup Studio.');
+  if (doc.version !== 1) throw new Error('This file was made by a newer version of PG Backup Studio. Update the app first.');
+  const bad = () => new Error('This selection file is damaged.');
+  const text = (v) => typeof v === 'string' && v !== '';
+  if (!SELECTION_MODES.includes(doc.mode) || !Array.isArray(doc.schemas) || !Array.isArray(doc.tables)) throw bad();
+  const schemas = new Map();
+  for (const s of doc.schemas) {
+    if (!s || !text(s.name) || typeof s.selected !== 'boolean') throw bad();
+    schemas.set(s.name, s.selected);
+  }
+  const tables = new Map();
+  for (const t of doc.tables) {
+    if (!t || !text(t.schema) || !text(t.table) || !DATA_OPTIONS.some(([v]) => v === t.data)) throw bad();
+    if (t.data === 'latest' && (!text(t.order_by) || !Number.isInteger(t.limit) || t.limit < 1)) throw bad();
+    tables.set(tkey(t.schema, t.table), { schema: t.schema, table: t.table, data: t.data, order_by: t.order_by || null, limit: t.limit || 1000, ticked: t.ticked === true });
+  }
+  return { database: text(doc.database) ? doc.database : '', mode: doc.mode, schemas, tables };
+}
+
+/** Give the tables that exist here (same schema and name) their option from the file. Other tables keep theirs. */
+function applySelection(b, file) {
+  const matched = [], changed = [], kept = [];
+  const here = new Set();
+  b.sel.clear();
+  for (const t of b.check.tables) {
+    const k = tkey(t.schema, t.name);
+    here.add(k);
+    const o = file.tables.get(k);
+    if (!o) continue;
+    let order = o.order_by || t.default_order_column;
+    if (o.data === 'latest' && !t.order_columns.some((c) => c.name === order)) {
+      if (!t.default_order_column) { kept.push(t.qname); continue; }
+      changed.push(`${t.qname}: ordered by ${t.default_order_column}, because "Latest N" cannot use ${order} here`);
+      order = t.default_order_column;
+    }
+    setOpt(b, t.schema, t.name, { data: o.data, order_by: order, limit: o.limit });
+    if (o.ticked) b.sel.add(k);
+    matched.push(t.qname);
+  }
+  return { matched, changed, kept,
+    missing: [...file.tables].filter(([k]) => !here.has(k)).map(([, o]) => `${o.schema}.${o.table}`),
+    others: b.check.tables.length - matched.length - kept.length };
+}
+
+async function exportSelection(b) {
+  // The table list follows the schemas of the last check: check again when they were changed since.
+  if (JSON.stringify(JSON.parse(b.checkKey).schemas) !== JSON.stringify(backupRequestOptions(b).schemas)) await runCheck();
+  if (state.backup !== b) return;
+  if (!b.check || b.checkError) { toast(b.checkError || 'The pre-backup check failed.', 'err', 'Not exported'); return; }
+  const doc = selectionDocument(b);
+  wsGridDownload(selectionFileName(b.db, server(b.sid).name, new Date()), JSON.stringify(doc, null, 2) + '\n', 'application/json');
+  toast(`Exported the options of ${fmt.plural(doc.tables.length, 'table')}.`, 'ok');
+}
+
+async function importSelectionFile(b, f) {
+  let file;
+  try {
+    if (f.size > 20 * 1024 * 1024) throw new Error('This file is too large to be a table selection.');
+    file = readSelection(JSON.parse(await f.text()));
+  } catch (e) {
+    toast(e instanceof SyntaxError ? `${f.name} is not a JSON file.` : e.message, 'err', 'Not imported');
+    return;
+  }
+  if (state.backup !== b) return;
+  const schemas = new Set(b.schemasAll.filter((s) => (file.schemas.has(s) ? file.schemas.get(s) : b.schemas.has(s))));
+  if (!schemas.size) { toast('None of the schemas selected in this file exist in this database.', 'err', 'Not imported'); return; }
+  const before = { mode: b.mode, schemas: b.schemas };
+  b.mode = file.mode;
+  b.schemas = schemas;
+  await runCheck();   // the tables of the schemas that are selected now
+  if (state.backup !== b) return;
+  if (!b.check || b.checkError) {
+    Object.assign(b, before);
+    refreshBackup();
+    toast(b.checkError || 'The pre-backup check failed.', 'err', 'Not imported');
+    return;
+  }
+  const r = applySelection(b, file);
+  b.show = 'all'; b.filter = ''; b.page = 0; b.tScroll = 0;
+  await runCheck();
+  if (state.backup !== b) return;
+  showImportResult(b, file, r);
+}
+
+function showImportResult(b, file, r) {
+  const text = `${fmt.num(r.matched.length)} of ${fmt.plural(file.tables.size, 'table')} in the file matched and got their saved option.`;
+  if (!r.missing.length && !r.changed.length && !r.kept.length && !r.others) { toast(text, 'ok', 'Selection imported'); return; }
+  const list = (title, names) => names.length ? el('div', { class: 'field' }, el('label', null, `${title} (${fmt.num(names.length)})`),
+    el('div', { class: 'mono', style: 'max-height: 180px; overflow: auto; font-size: 12.5px' }, names.map((n) => el('div', { text: n })))) : null;
+  const ok = el('button', { class: 'btn primary', type: 'button' }, 'OK');
+  const m = modal({ title: 'Selection imported', iconName: 'restore', sub: file.database ? `From ${file.database} to ${b.db}` : b.db,
+    body: [
+      el('p', { style: 'margin: 0 0 12px', text }),
+      r.others ? el('p', { class: 'subtle', style: 'margin: 0 0 12px', text: `${fmt.plural(r.others, 'table')} of this database ${r.others === 1 ? 'is' : 'are'} not in the file and kept the option already set.` }) : null,
+      list('Not in this database, or in a schema that is not selected', r.missing),
+      list('Different ordering column', r.changed),
+      list('Kept the option already set: no column to order "Latest N" by', r.kept),
+    ],
+    actions: [ok] });
+  ok.onclick = () => m.close();
 }
