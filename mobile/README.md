@@ -1,0 +1,44 @@
+# PG Backup Studio for phones
+
+A PostgreSQL query console and table editor that runs on the phone itself. The phone connects
+straight to the database; no computer is involved.
+
+## Branches
+
+| Branch | Holds |
+|---|---|
+| `pc` | The desktop app |
+| `android` | The shared phone code (`mobile/lib`, `mobile/test`) and `mobile/android` |
+| `ios` | Everything in `android`, plus `mobile/ios` |
+
+Change shared code on `android`, then merge it into `ios`: `git switch ios && git merge android`.
+
+## Layout
+
+- `lib/pg`: the PostgreSQL protocol, SQL tools, the console session and the catalog
+- `lib/core`: table edits, suggestions, storage, plain-words questions
+- `lib/ui`, `lib/app.dart`: the screens and their state
+
+## Safety
+
+- A Production server opens read only, and the server itself enforces it (`BEGIN READ ONLY`).
+- Changes stay open until Commit or Undo. Statements that PostgreSQL cannot undo, such as
+  `VACUUM`, are saved at once, and the app says so first.
+- On Production every change asks for the database name. Risky statements ask everywhere.
+- Passwords and the API key are kept in the Android key store or the iOS keychain.
+- "Ask in plain words" sends the question with table and column names to Anthropic, never rows.
+
+## Build and test
+
+    flutter build apk --release          # Android
+    flutter build ipa                    # iOS, on a Mac with an Apple developer account
+
+The tests that need a server read the usual `PG*` variables and only create and drop databases
+named `pgbs_test_*`. Without the variables they are skipped. Set `SHOTS` to an existing folder to
+keep a picture of every screen.
+
+    PGHOST=127.0.0.1 PGPORT=5432 PGUSER=postgres PGPASSWORD=... flutter test -j 4
+
+## Not in the phone app yet
+
+SSH tunnels, backup and restore, editing users.

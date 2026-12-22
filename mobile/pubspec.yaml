@@ -1,0 +1,33 @@
+name: pgbs_mobile
+description: "PG Backup Studio for phones: a PostgreSQL query console and table editor."
+publish_to: 'none'
+version: 0.1.0+1
+
+environment:
+  sdk: ^3.13.3
+
+dependencies:
+  flutter:
+    sdk: flutter
+  crypto: ^3.0.7
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - fonts/OFL.txt
+  fonts:
+    - family: Inter
+      fonts:
+        - asset: fonts/Inter-Regular.otf
+        - asset: fonts/Inter-SemiBold.otf
+          weight: 600
+    - family: JetBrains Mono
+      fonts:
+        - asset: fonts/JetBrainsMono-Regular.ttf
+        - asset: fonts/JetBrainsMono-SemiBold.ttf
+          weight: 600
