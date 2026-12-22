@@ -84,6 +84,13 @@ void main() {
     await t.pump(const Duration(milliseconds: 100));
     expect((light.value - GlassLight.home).distance, lessThan(.01));
 
+    // A trembling hand moves nothing.
+    for (var i = 0; i < 60; i++) {
+      light.tilt(i.isEven ? .012 : -.012, i % 3 == 0 ? 1.31 : 1.29);
+      await t.pump(const Duration(milliseconds: 16));
+    }
+    expect(light.value, GlassLight.home);
+
     light.tilt(.3, 1.3);
     final xs = <double>[];
     for (var i = 0; i < 90; i++) {

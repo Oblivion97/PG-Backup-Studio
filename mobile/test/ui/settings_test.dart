@@ -100,7 +100,7 @@ void main() {
       LicenseRegistry.addLicense(() => Stream.value(const LicenseEntryWithLineBreaks(['crypto'], 'Redistribution and use')));
       await p.tap('Open source licences');
       await p.settle();
-      expect(p.sees('0.7.2'), isTrue);
+      expect(p.sees('0.7.3'), isTrue);
       await p.until(() => find.byType(CardRow).evaluate().isNotEmpty, 'the licences');
       await p.shot('licences');
       await p.tap('crypto');

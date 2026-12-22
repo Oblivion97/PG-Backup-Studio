@@ -751,7 +751,7 @@ class _Key extends StatelessWidget {
     builder: (down) => Gloss(
       shape: BorderRadius.circular(14),
       strength: .7,
-      sheen: .6,
+      glint: .6,
       child: Material(
         color: C.button,
         borderRadius: BorderRadius.circular(Glass.round(14, 8)),

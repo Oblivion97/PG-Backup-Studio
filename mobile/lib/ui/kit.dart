@@ -389,7 +389,7 @@ class Btn extends StatelessWidget {
         builder: (down) => Gloss(
           shape: shape,
           strength: .8,
-          sheen: _kind == _Kind.main || onTap == null ? .3 : .6,
+          glint: _kind == _Kind.main || onTap == null ? .3 : .6,
           child: Material(
             color: onTap == null ? C.button : back,
             borderRadius: shape,
@@ -505,7 +505,7 @@ class Segments extends StatelessWidget {
               child: Gloss(
                 shape: round,
                 strength: .8,
-                sheen: .6,
+                glint: .6,
                 moves: at,
                 child: DecoratedBox(
                   decoration: BoxDecoration(color: C.picked, borderRadius: round),

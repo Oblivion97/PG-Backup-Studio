@@ -1,7 +1,7 @@
 name: pgbs_mobile
 description: "PG Studio Mobile: a PostgreSQL query console and table editor."
 publish_to: 'none'
-version: 0.7.2+14
+version: 0.7.3+15
 
 environment:
   sdk: ^3.13.3

@@ -35,8 +35,8 @@ abstract final class Glass {
   static double get aurora => C.now.isDark ? .30 : .34;
   static double get card => .62;
 
-  /// The strongest part of the reflection that runs across all glass. White would not show on white cards.
-  static Color sheen(bool dark, [double by = 1]) => (dark ? Colors.white : const Color(0xff3f5fe6)).withValues(alpha: (dark ? .085 : .065) * by);
+  /// The middle of the glow where the light hits.
+  static Color glint(bool dark, [double by = 1]) => Colors.white.withValues(alpha: (dark ? .09 : .04) * by);
   static const night = [Color(0xff3b4df5), Color(0xff7a33d6), Color(0xff0a6cff), Color(0xff0e9f8f)];
   static List<Color> get colours => C.now.isDark ? night : const [Color(0xff8fa2ff), Color(0xffe3a8ff), Color(0xff7fd4ff), Color(0xff9beed6)];
 }
@@ -53,8 +53,8 @@ class GlassLight extends ValueNotifier<Offset> {
   /// Set by main(): there is a phone to ask.
   static bool live = false;
 
-  /// Smaller movements are noise of a phone that lies still; the glass can rest.
-  static const still = .006;
+  /// A hand is never quite still. Smaller movements than this do not wake the light, so the glass rests.
+  static const still = .025;
 
   static void follow(bool on) {
     if (!on || !live) {
@@ -280,17 +280,17 @@ class _Shadow extends CustomPainter {
   bool shouldRepaint(_Shadow o) => o.shape != shape || o.color != color || o.size != size;
 }
 
-/// The light on a piece of glass. All of them share one light and one reflection, which runs across the
-/// screen from piece to piece when the phone tilts, the page scrolls or a sheet rises.
+/// The light on a piece of glass. All of them share one light, so their rims turn together when
+/// the phone tilts, the page scrolls or a sheet rises.
 class Gloss extends StatelessWidget {
-  const Gloss({super.key, required this.child, required this.shape, this.dark, this.strength = 1, this.sheen = 1, this.moves});
+  const Gloss({super.key, required this.child, required this.shape, this.dark, this.strength = 1, this.glint = 1, this.moves});
   final Widget child;
   final BorderRadius shape;
   final bool? dark;
   final double strength;
 
   /// Weaker on strong colours, where white text needs its contrast.
-  final double sheen;
+  final double glint;
 
   /// Anything else that carries this piece along.
   final Listenable? moves;
@@ -307,7 +307,7 @@ class Gloss extends StatelessWidget {
         Positioned.fill(
           child: IgnorePointer(
             child: RepaintBoundary(
-              child: CustomPaint(painter: _Shine(shape, MediaQuery.sizeOf(context), context, dark ?? C.now.isDark, strength, sheen, Listenable.merge([GlassLight.now, route, scroll, moves]))),
+              child: CustomPaint(painter: _Shine(shape, MediaQuery.sizeOf(context), context, dark ?? C.now.isDark, strength, glint, Listenable.merge([GlassLight.now, route, scroll, moves]))),
             ),
           ),
         ),
@@ -316,14 +316,14 @@ class Gloss extends StatelessWidget {
   }
 }
 
-/// Two bright arcs on opposite edges that face the light, a glint, and the shared reflection.
+/// Two bright arcs on opposite edges that face the light, and a soft glow.
 class _Shine extends CustomPainter {
-  const _Shine(this.shape, this.screen, this.context, this.dark, this.strength, this.sheen, Listenable moves) : super(repaint: moves);
+  const _Shine(this.shape, this.screen, this.context, this.dark, this.strength, this.glint, Listenable moves) : super(repaint: moves);
   final BorderRadius shape;
   final Size screen;
   final BuildContext context;
   final bool dark;
-  final double strength, sheen;
+  final double strength, glint;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -334,21 +334,7 @@ class _Shine extends CustomPainter {
     final area = Offset.zero & size, whole = shape.toRRect(area), rim = whole.deflate(.6);
     Color white(double a) => Colors.white.withValues(alpha: a);
 
-    // Slanted bands in the coordinates of the screen, so neighbours show parts of the same one.
-    final long = screen.shortestSide * 1.35, start = Offset((sun.dx * 1.1 + sun.dy * .7 - .55) * long, 0) - at;
-    Color band(double a) => Glass.sheen(dark, a * sheen);
-    canvas.drawRRect(
-      whole,
-      Paint()
-        ..shader = ui.Gradient.linear(
-          start,
-          start + Offset(long * .94, long * .34),
-          [band(0), band(0), band(1), band(.35), band(.6), band(0), band(0)],
-          const [0, .26, .45, .52, .56, .70, 1],
-          TileMode.repeated,
-        ),
-    );
-    canvas.drawRRect(whole, Paint()..shader = ui.Gradient.radial(light, max(size.width, size.height) * .75, [white((dark ? .09 : .10) * sheen), white(0)]));
+    canvas.drawRRect(whole, Paint()..shader = ui.Gradient.radial(light, max(size.width, size.height) * .75, [Glass.glint(dark, glint), white(0)]));
 
     final to = light - size.center(Offset.zero);
     final pen = Paint()
@@ -548,7 +534,7 @@ class Frost extends StatelessWidget {
     return Gloss(
       shape: r,
       strength: .85,
-      sheen: color == null ? 1 : .6,
+      glint: color == null ? 1 : .6,
       child: Material(
         color: Glass.on ? color ?? C.panel.withValues(alpha: Glass.card) : (color ?? C.panel).withAlpha(255),
         borderRadius: r,
